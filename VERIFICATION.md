@@ -33,6 +33,17 @@ All four adapters issued their own signed USDSP orders on 2026-12-19. The test h
 
 The no-extension flow created a one-use payer and requested free coins in the browser. The wallet flow called the faucet by address, simulated network addition and switching through an injected EIP-1193 provider and used a temporary signer for a real transfer. RPC receipts matched the destination and amount on chain 78756. The checkout showed “Test payment confirmed”. A signed gateway query returned `test_paid`, status 0 and no notification for each order. No production credit, stock movement or fulfillment was tested. Wallet prompts may differ in a real extension.
 
+## Standalone PHP integrations
+
+These mobile browser runs used free USDSP on Stapleport Testnet (78756). The server recorded test payments only. No fulfillment or live settlement was exercised.
+
+| Integration | Order | USDSP | Receipt | Scope |
+| --- | --- | ---: | --- | --- |
+| Rainbow EPay | 6.66 CNY | 1.00 | [0x4c78e0add9…](https://blockscan-test.stapleport.com/tx/0x4c78e0add9d0d1edd2939f09e15e7ee04d005670e518c1da3e344fb41a97da3b) | Isolated PHP host components and MariaDB |
+| acg-faka 3.8.8 | 6.66 CNY | 1.00 | [0xba518fbf0f…](https://blockscan-test.stapleport.com/tx/0xba518fbf0f3e6ee8d55992fa66ebc6177cd490097a314e6572683aa6f015375e) | Standalone plugin, PayFactory and Smarty with a SQLite order fixture |
+| Omnipay 3 | 0.85 EUR | 0.91 | [0x1aecdb5bf3…](https://blockscan-test.stapleport.com/tx/0x1aecdb5bf32927617e1cffbfb2844ef361f4c0f2c671f43402ffefba13684243) | Local gateway with omnipay/common 3.5.1 and SQLite |
+| MPAY V1.4.0 | 6.66 CNY | 1.00 | [0xe88363ac86…](https://blockscan-test.stapleport.com/tx/0xe88363ac862a98491af56a161542b5c692d75a6c01d6bb2d9232825d389b8fa9) | Host request and result classes with SQLite. Replayed the same checkout after assigning a distinct payment code |
+
 ## Host checks separate from the public transfers
 
 - Dujiao-Next passed Go checks across 194 packages, 79 admin tests, the admin build and a browser check of the channel editor. A pending order may reserve stock.

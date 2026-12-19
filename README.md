@@ -18,6 +18,19 @@ This is an independent integration, not an official release from any store platf
 - [ERPNext 15](https://github.com/ZWJKFLC/stapleport_collect) for Sales Invoice Payment Requests in USD and EUR
 - [Odoo 19](https://github.com/ZWJKFLC/odoo-stapleport) for one-time orders in USD and EUR
 
+### Standalone PHP integrations
+
+These packages include their own checkout. See [sandbox receipts and test boundaries](VERIFICATION.md#standalone-php-integrations) before installing.
+
+| Host | Order currency | Setup |
+| --- | --- | --- |
+| [彩虹易支付 / Rainbow EPay](https://github.com/ZWJKFLC/epay-stapleport) | CNY | Install the channel on a compatible host and run the status checker |
+| [MPAY V1.4.0](https://github.com/ZWJKFLC/mpay-stapleport) | CNY | Register sp_collect separately from TRC20 and configure the scanner |
+| [Omnipay 3](https://github.com/ZWJKFLC/omnipay-stapleport) | EUR, USD, CNY | Add the Composer VCS repository and wire purchase and completePurchase |
+| [acg-faka 3.8.8](https://github.com/ZWJKFLC/acg-faka-stapleport) | CNY | Independent review candidate, awaiting store guidance |
+
+### Shared checkout features
+
 Install the [interactive checkout add-on](checkout/README.md) on your EPay host for the buyer controls and EUR quote endpoint below. Each plugin has separate installation steps. These are experimental source releases. The community [Vendure proposal](https://github.com/vendurehq/community-plugins/pull/74) targets that workspace's dependency versions.
 
 | Buyer or merchant action | Stapleport Testnet · 78756 | BSC · 56 |
