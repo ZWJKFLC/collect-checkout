@@ -7,3 +7,24 @@ Create a sample €9.90 order, then choose **Pay with free coins**. No extension
 You can also connect an EVM wallet on SP Testnet (78756), request free coins for your own address or scan the address and transfer manually. The QR contains only the address. Always check the network and amount. If a wallet shows a warning, stop. Never supply a recovery phrase or private key.
 
 This is an independent integration, not an official release from any store platform. The public demo uses only SP Testnet. It cannot mark a merchant order paid. For bugs, please include browser, store version and the step that failed. Keep private order links, signatures and keys out of issues.
+
+## Install an integration
+
+- [Bagisto 2.5](bagisto/README.md) for one-page checkout
+- [Vendure 3.9](vendure/README.md) for a custom storefront redirect and PostgreSQL
+- [Self-hosted pretix](pretix/README.md) for event payments
+
+Install the [interactive checkout add-on](checkout/README.md) on your EPay host for the buyer controls and EUR quote endpoint below. Each plugin has separate installation steps. These are experimental source releases. The community [Vendure proposal](https://github.com/vendurehq/community-plugins/pull/74) targets that workspace's dependency versions.
+
+| Buyer or merchant action | SP Testnet · 78756 | BSC · 56 |
+| --- | --- | --- |
+| Convert eligible EUR orders at checkout | USDSP | USDT |
+| Connect an injected EVM wallet, add or switch networks and pay | Yes | Yes |
+| Show an address QR, copy address, count down, verify payment and link to explorer | Yes | Yes |
+| Request test coins for a wallet | Yes | Disabled |
+| Pay without a wallet extension | Below 100 USDSP, subject to faucet limits | Disabled |
+| Confirm a merchant payment | Never | After signed notification and independent verification |
+
+**Inventory depends on the store.** Vendure's default allocation happens at settlement. Bagisto can reserve stock on a pending order and pretix holds quota for carts or pending orders. Use an isolated store or event, cancel abandoned orders and check expiry settings. Use the public demo for a preview without reservations.
+
+[Read the SP transaction records and limitations](VERIFICATION.md). Live BSC behavior has only been simulated. Coinbase Wallet has previously displayed a risk warning for Stapleport. Stop if you see a warning.

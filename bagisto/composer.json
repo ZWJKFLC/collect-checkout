@@ -1,0 +1,23 @@
+{
+    "name": "stapleport/bagisto-collect",
+    "description": "Independent Stapleport Collect checkout for USD and EUR stores on Bagisto 2.5",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.4",
+        "ext-bcmath": "*",
+        "laravel/framework": "^13.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Stapleport\\Bagisto\\": "src/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Stapleport\\Bagisto\\CollectServiceProvider"
+            ]
+        }
+    }
+}

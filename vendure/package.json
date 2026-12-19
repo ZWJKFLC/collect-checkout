@@ -1,0 +1,40 @@
+{
+  "name": "vendure-plugin-stapleport-collect",
+  "version": "0.1.0",
+  "description": "Stapleport Collect hosted USDT checkout on BSC for USD and EUR orders in Vendure",
+  "license": "MIT",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test test/*.test.cjs",
+    "prepack": "npm run build"
+  },
+  "peerDependencies": {
+    "@nestjs/common": "^12.0.1",
+    "@vendure/core": "^3.9.0",
+    "typeorm": "^0.3.28"
+  },
+  "devDependencies": {
+    "@nestjs/common": "^12.0.1",
+    "@types/node": "^24",
+    "@vendure/core": "3.9.0",
+    "@vendure/testing": "^3.9.0",
+    "sql.js": "^1.13.0",
+    "typeorm": "0.3.31",
+    "typescript": "~5.9.3"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  }
+}
