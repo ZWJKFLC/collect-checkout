@@ -130,9 +130,9 @@ export async function send(a, wallet, from, protect) {
     catch (err) {
       if (err.code !== 4902) throw err
       const symbol = test ? 'USDSP' : 'BNB'
-      await call('wallet_addEthereumChain',[{chainId,chainName:test?'SP Testnet':'BNB Smart Chain',
-        nativeCurrency:{name:symbol,symbol,decimals:18},blockExplorerUrls:[explorer(a)],
-        rpcUrls:[test?endpoint:'https://bsc-dataseed.bnbchain.org']}])
+      await call('wallet_addEthereumChain',[{chainId,chainName:test?'Stapleport Testnet':'BNB Smart Chain Mainnet',
+        nativeCurrency:{name:test?'Stapleport USD':'BNB Chain Native Token',symbol,decimals:18},blockExplorerUrls:[explorer(a)],
+        rpcUrls:[test?endpoint:'https://bsc-dataseed1.bnbchain.org']}])
       await call('wallet_switchEthereumChain',[{chainId}])
     }
   }

@@ -26,7 +26,7 @@ function draw() {
   const active = !!a && state==='pending' && !submitted
   document.documentElement.lang=zh?'zh':'en'
   put('language',zh?'English':'中文')
-  put('network',!a && !DEMO?'Collect':test?'SP Testnet · 78756':'BNB Smart Chain · 56')
+  put('network',!a && !DEMO?'Collect':test?'Stapleport Testnet · 78756':'BNB Smart Chain Mainnet · 56')
   put('title',DEMO?t('Sample order · €9.90','体验订单 · €9.90'):t('Order total','订单金额'))
   put('total',a?a.amount+' '+a.symbol:price?price+' USDSP':'…')
   put('rate',rate)
