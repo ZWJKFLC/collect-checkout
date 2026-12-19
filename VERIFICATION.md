@@ -43,6 +43,28 @@ These mobile browser runs used free USDSP on Stapleport Testnet (78756). The ser
 | acg-faka 3.8.8 | 6.66 CNY | 1.00 | [0xba518fbf0f…](https://blockscan-test.stapleport.com/tx/0xba518fbf0f3e6ee8d55992fa66ebc6177cd490097a314e6572683aa6f015375e) | Standalone plugin, PayFactory and Smarty with a SQLite order fixture |
 | Omnipay 3 | 0.85 EUR | 0.91 | [0x1aecdb5bf3…](https://blockscan-test.stapleport.com/tx/0x1aecdb5bf32927617e1cffbfb2844ef361f4c0f2c671f43402ffefba13684243) | Local gateway with omnipay/common 3.5.1 and SQLite |
 | MPAY V1.4.0 | 6.66 CNY | 1.00 | [0xe88363ac86…](https://blockscan-test.stapleport.com/tx/0xe88363ac862a98491af56a161542b5c692d75a6c01d6bb2d9232825d389b8fa9) | Host request and result classes with SQLite. Replayed the same checkout after assigning a distinct payment code |
+| MPAY V2 [884a061](https://github.com/techhaha/mpay_v2/tree/884a06193d0059288437cba788f169d1ceb747fe) | 6.66 CNY | 1.00 | [0x643d847274…](https://blockscan-test.stapleport.com/tx/0x643d84727433f577e887f89950ec01ff1a0414d876d81bed2fd09db58e275789) | Mobile checkout recognized the transfer. Plugin query returned pending without a paid amount. |
+
+The [MPAY V2 tests](https://github.com/ZWJKFLC/mpay-v2-stapleport/tree/v0.1.0/tests) separately exercised the host query, callback and payment lifecycle with SQLite and simulated external services. Query, callback and repeated query credited the business order once. No live merchant notifications were sent.
+
+## Jeepay
+
+The [Jeepay extension](https://github.com/ZWJKFLC/jeepay-stapleport/tree/v0.1.0) created a 0.85 EUR order from Java. The PHP checkout showed [0.91 USDSP received](https://blockscan-test.stapleport.com/tx/0x4f5653ace9858dc9687f0f23a84916ca40be07175c3f923593fc62ab969a571b) on chain 78756. The Java channel still returned WAITING. Seven Maven modules compiled and the registration SQL ran against two upstream tables on MariaDB 10.11. Reissue tests used simulated external responses, database updates and notifications. This run did not start the complete merchant site.
+
+## Bagisto inventory and replay
+
+An isolated [Bagisto 2.5](https://github.com/bagisto/bagisto/tree/629b1cac60d447dd8504e732e94165add19c8aa6) installation with PHP 8.5, Laravel 13 and MariaDB 10.11 passed 79 assertions with simulated gateway responses. One physical SKU had ten units throughout. Available counts reflect a refreshed inventory index.
+
+| Step | Reserved | Available | Result |
+| --- | ---: | ---: | --- |
+| Create a pending order before redirect | 1 | 9 | No payment yet |
+| Cancel that unpaid order | 0 | 10 | Reservation released |
+| Deliver a late payment notification | 0 | 10 | HTTP 400. Order stays canceled and needs reconciliation |
+| Pay a second order and repeat its notification | 1 | 9 | One paid invoice, one transaction and no shipment |
+| Create a test order for the same SKU and simulate test payment | 2 | 8 | Pending, no invoice or transaction for the test order |
+| Cancel the test order | 1 | 9 | The paid order stays in processing |
+
+Use separate test inventory. This check excludes concurrent requests, live settlement, queues and physical shipment.
 
 ## Host checks separate from the public transfers
 

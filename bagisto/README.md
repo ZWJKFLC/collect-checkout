@@ -17,6 +17,8 @@ Tested with [Bagisto 2.5 at 629b1ca](https://github.com/bagisto/bagisto/tree/629
 
 ## Install in a test store
 
+**Use a separate store with its own inventory.** Test payments cannot settle a live invoice, but creating a pending order still reserves stock. For a physical SKU with ten units, one test checkout can leave nine available. Check for any real payment before canceling an unpaid order in Bagisto. Cancellation releases the reservation. A late payment after cancellation needs manual reconciliation. [Inventory and replay checks](https://github.com/ZWJKFLC/collect-checkout/blob/main/VERIFICATION.md#bagisto-inventory-and-replay)
+
 1. Run a separate self-hosted EPay gateway following its bundled instructions. Isolate the test store, gateway database, treasury, merchant ID and secret from production. Disable external fulfillment and customer notifications. Use HTTPS on both public origins.
 2. Copy the extension folder to `packages/Stapleport/Collect` under the Bagisto root so it contains this README and `composer.json`. Bagisto 2.5 includes a Composer path repository for `packages/*/*`. With that entry in place, run these commands in the Bagisto root.
 

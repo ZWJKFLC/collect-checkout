@@ -26,8 +26,13 @@ These packages include their own checkout. See [sandbox receipts and test bounda
 | --- | --- | --- |
 | [彩虹易支付 / Rainbow EPay](https://github.com/ZWJKFLC/epay-stapleport) | CNY | Install the channel on a compatible host and run the status checker |
 | [MPAY V1.4.0](https://github.com/ZWJKFLC/mpay-stapleport) | CNY | Register sp_collect separately from TRC20 and configure the scanner |
+| [MPAY V2](https://github.com/ZWJKFLC/mpay-v2-stapleport) | CNY | Install the V2 array-based adapter and scanner. Keep sp_collect separate from USDT TRC20 |
 | [Omnipay 3](https://github.com/ZWJKFLC/omnipay-stapleport) | EUR, USD, CNY | Add the Composer VCS repository and wire purchase and completePurchase |
 | [acg-faka 3.8.8](https://github.com/ZWJKFLC/acg-faka-stapleport) | CNY | Independent review candidate, awaiting store guidance |
+
+### Jeepay
+
+[Jeepay dev 3395690](https://github.com/ZWJKFLC/jeepay-stapleport) supports CNY, EUR and USD orders. This single-host source extension requires a Java rebuild and a local PHP checkout. [See the testnet receipt and verification limits](VERIFICATION.md#jeepay).
 
 ### Shared checkout features
 
