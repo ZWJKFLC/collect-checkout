@@ -104,12 +104,12 @@ def issue(payment, client):
 class CollectProvider(BasePaymentProvider):
     identifier = "stapleport"
     verbose_name = "Stapleport Collect"
-    test_mode_message = "Use test USDSP on SP Testnet (78756). Test payments never release tickets."
+    test_mode_message = "Use test USDSP on Stapleport Testnet (78756). Test payments never release tickets."
 
     @property
     def public_name(self):
         if self.event.testmode:
-            return "Stapleport Collect · Test USDSP on SP Testnet (78756)"
+            return "Stapleport Collect · Test USDSP on Stapleport Testnet (78756)"
         return "Stapleport Collect · USDT on BNB Smart Chain (BSC 56)"
 
     @property

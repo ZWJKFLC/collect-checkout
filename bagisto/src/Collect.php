@@ -39,7 +39,7 @@ final class Collect extends Payment
 
         return config('stapleport.network') === 'bsc'
             ? $fx."Pay $amount USDT on BNB Smart Chain (BSC, 56). 1 USD = 1 USDT. Network fees apply. Refunds are manual."
-            : 'TEST ONLY. '.$fx."$amount test USDSP on SP testnet (78756). No fulfillment. Never send real funds.";
+            : 'TEST ONLY. '.$fx."$amount test USDSP on Stapleport Testnet (78756). No fulfillment. Never send real funds.";
     }
 
     public function getRedirectUrl(): string

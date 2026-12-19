@@ -1,12 +1,12 @@
 # Stapleport Collect for pretix
 
-[Try a standalone SP Testnet payment](https://zwjkflc.github.io/collect-checkout/) · [Install the interactive checkout and EUR endpoint](../checkout/README.md)
+[Try a standalone Stapleport Testnet payment](https://zwjkflc.github.io/collect-checkout/) · [Install the interactive checkout and EUR endpoint](../checkout/README.md)
 
 An unofficial, experimental payment provider for **self-hosted pretix**. It is maintained independently of the pretix project. The plugin redirects the buyer to a merchant-operated Stapleport Collect EPay checkout. Use one isolated gateway, merchant and public treasury per pretix installation. Every enabled event shares that configuration.
 
 | Mode | Buyer pays | What pretix does |
 | --- | --- | --- |
-| Test event and `sp-testnet` | Native test USDSP on SP Testnet, chain 78756 | Keeps the payment pending. Even `test_paid` has status 0 and never confirms tickets. |
+| Test event and `sp-testnet` | Native test USDSP on Stapleport Testnet, chain 78756 | Keeps the payment pending. Even `test_paid` has status 0 and never confirms tickets. |
 | Live event and `bsc` | USDT on BNB Smart Chain, chain 56 | Confirms a matching payment after a signed notification and an independent order query. |
 
 **Stop if your wallet shows a risk warning.** Coinbase Wallet has previously shown a warning. Pause and independently verify the domain, network, asset, receiving address and amount with the organizer. Never bypass a warning. Keep BNB for gas on BSC. Blockchain transfers are irreversible. The plugin has no automatic refunds.

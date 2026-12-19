@@ -1,6 +1,6 @@
 # Stapleport Collect for Vendure
 
-[Try a standalone SP Testnet payment](https://zwjkflc.github.io/collect-checkout/) · [Install the interactive checkout and EUR endpoint](../checkout/README.md)
+[Try a standalone Stapleport Testnet payment](https://zwjkflc.github.io/collect-checkout/) · [Install the interactive checkout and EUR endpoint](../checkout/README.md)
 
 An unofficial community payment plugin for [Vendure](https://docs.vendure.io/current/framework/core-concepts/payment). Customers pay a hosted invoice in **USDT on BSC (chain 56)**. The merchant runs a separate Stapleport EPay V1 gateway. Vendure records the order in USD or EUR. This package provides the backend and the redirect URL. Connect your own storefront to it.
 
@@ -53,7 +53,7 @@ In the Vendure Dashboard, create and enable a payment method for the intended ch
 
 - Use **stapleport-collect** for both the method code and handler.
 - Choose **stapleport-usd-eur** as the eligibility checker.
-- Label the method **Test USDSP on SP testnet (78756) — no fulfillment** in testing. Use **USDT on BSC (56)** for live checkout.
+- Label the method **Test USDSP on Stapleport Testnet (78756) — no fulfillment** in testing. Use **USDT on BSC (56)** for live checkout.
 - Restrict checkout to a single payment for the full tax-inclusive total. Prevent shoppers from starting a second method while a Collect invoice is open.
 
 ## Connect the storefront
@@ -82,7 +82,7 @@ Find the payment with method `stapleport-collect` and state `CollectPending`. Sh
 
 ## Settlement and operations
 
-SP testnet uses native **test USDSP on chain 78756**. A test payment can reach `test_paid` with gateway status 0. Vendure leaves the payment pending. It cannot settle or trigger fulfillment through this plugin. Use a separate store, merchant identity, database and gateway for tests. Disable fulfillment integrations there.
+Stapleport Testnet uses native **test USDSP on chain 78756**. A test payment can reach `test_paid` with gateway status 0. Vendure leaves the payment pending. It cannot settle or trigger fulfillment through this plugin. Use a separate store, merchant identity, database and gateway for tests. Disable fulfillment integrations there.
 
 For live payments, set `EPAY_NETWORK=bsc` in a dedicated deployment. EPay signs GET notifications using its legacy V1 MD5 protocol. The plugin validates the signature, rejects duplicate parameters and issues a signed server-side POST query over HTTPS. It checks both transaction IDs, merchant, origin, order, channel, exact price, currency, network and paid status. A locked transaction settles the payment once. The browser return route only displays a message. Never fulfill from that route, a wallet screenshot or a pending invoice.
 

@@ -4,19 +4,21 @@
 
 Create a sample €9.90 order, then choose **Pay with free coins**. No extension or signup is needed. The browser creates a one-use test wallet in memory, requests free USDSP and sends the exact amount to a fresh Collect address. The demo checks the order API and the finalized SP contract receipt. It has no merchant credentials and no connection to store inventory. Transactions are public, and these coins have no cash value. Keep this tab open until confirmation.
 
-You can also connect an EVM wallet on SP Testnet (78756), request free coins for your own address or scan the address and transfer manually. The QR contains only the address. Always check the network and amount. If a wallet shows a warning, stop. Never supply a recovery phrase or private key.
+You can also connect an EVM wallet on Stapleport Testnet (78756), request free coins for your own address or scan the address and transfer manually. The QR contains only the address. Always check the network and amount. If a wallet shows a warning, stop. Never supply a recovery phrase or private key.
 
-This is an independent integration, not an official release from any store platform. The public demo uses only SP Testnet. It cannot mark a merchant order paid. For bugs, please include browser, store version and the step that failed. Keep private order links, signatures and keys out of issues.
+This is an independent integration, not an official release from any store platform. The public demo uses only Stapleport Testnet. It cannot mark a merchant order paid. For bugs, please include browser, store version and the step that failed. Keep private order links, signatures and keys out of issues.
 
 ## Install an integration
 
 - [Bagisto 2.5](bagisto/README.md) for one-page checkout
 - [Vendure 3.9](vendure/README.md) for a custom storefront redirect and PostgreSQL
 - [Self-hosted pretix](pretix/README.md) for event payments
+- [Dujiao-Next proposal](https://github.com/dujiao-next/dujiao-next/pull/448) for USD and EUR stores
+- [AI store proposal](https://github.com/getcodex-plus/store/pull/4) for CNY orders with a merchant-set rate
 
 Install the [interactive checkout add-on](checkout/README.md) on your EPay host for the buyer controls and EUR quote endpoint below. Each plugin has separate installation steps. These are experimental source releases. The community [Vendure proposal](https://github.com/vendurehq/community-plugins/pull/74) targets that workspace's dependency versions.
 
-| Buyer or merchant action | SP Testnet · 78756 | BSC · 56 |
+| Buyer or merchant action | Stapleport Testnet · 78756 | BSC · 56 |
 | --- | --- | --- |
 | Convert eligible EUR orders at checkout | USDSP | USDT |
 | Connect an injected EVM wallet, add or switch networks and pay | Yes | Yes |
@@ -25,6 +27,6 @@ Install the [interactive checkout add-on](checkout/README.md) on your EPay host 
 | Pay without a wallet extension | Below 100 USDSP, subject to faucet limits | Disabled |
 | Confirm a merchant payment | Never | After signed notification and independent verification |
 
-**Inventory depends on the store.** Vendure's default allocation happens at settlement. Bagisto can reserve stock on a pending order and pretix holds quota for carts or pending orders. Use an isolated store or event, cancel abandoned orders and check expiry settings. Use the public demo for a preview without reservations.
+**Inventory depends on the store.** Dujiao-Next can reserve inventory before payment. Vendure's default allocation happens at settlement. Bagisto can reserve stock on a pending order and pretix holds quota for carts or pending orders. Use an isolated store or event, cancel abandoned orders and check expiry settings. Use the public demo for a preview without reservations.
 
 [Read the SP transaction records and limitations](VERIFICATION.md). Live BSC behavior has only been simulated. Coinbase Wallet has previously displayed a risk warning for Stapleport. Stop if you see a warning.

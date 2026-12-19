@@ -5,7 +5,7 @@
 ## Run on an isolated merchant gateway
 
 1. Obtain [Collect EPay 0.1.0](https://collect.stapleport.com/downloads/stapleport-collect-epay-0.1.0.zip). The archive used for testing had SHA-256 `000b6310d5a4b58f236b13dfcb5110e860e0eff0ac223f8729d4f3138712a261`. Keep the extracted Stapleport_EPay and Stapleport_Collect_SDK directories together. This add-on depends on this version's routing and database schema.
-2. Follow the gateway's configuration instructions with a dedicated test database, absolute file paths and SP Testnet credentials. Keep secret settings outside the web root. Never supply a wallet key. Use Node.js 24 and run the commands below from this checkout directory. Start only one process per gateway database. The last command replaces the gateway's usual server.js entry point.
+2. Follow the gateway's configuration instructions with a dedicated test database, absolute file paths and Stapleport Testnet credentials. Keep secret settings outside the web root. Never supply a wallet key. Use Node.js 24 and run the commands below from this checkout directory. Start only one process per gateway database. The last command replaces the gateway's usual server.js entry point.
 
 ```sh
 npm ci --ignore-scripts

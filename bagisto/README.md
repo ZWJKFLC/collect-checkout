@@ -1,6 +1,6 @@
 # Stapleport Collect for Bagisto
 
-[Try a standalone SP Testnet payment](https://zwjkflc.github.io/collect-checkout/) · [Install the interactive checkout and EUR endpoint](../checkout/README.md)
+[Try a standalone Stapleport Testnet payment](https://zwjkflc.github.io/collect-checkout/) · [Install the interactive checkout and EUR endpoint](../checkout/README.md)
 
 An unofficial Bagisto 2.5 payment extension from the Stapleport side. Bagisto and Webkul do not maintain or endorse it. Customers pay a quoted amount of **USDT on BNB Smart Chain (BSC, chain 56)** through a merchant-operated [Stapleport Collect](https://collect.stapleport.com/) gateway. The extension never asks for wallet keys.
 
@@ -51,7 +51,7 @@ EPAY_RETURN_URL=https://store.example.org/stapleport/return
 
 ## Checkout and operations
 
-- **Test mode** uses test USDSP on SP testnet (78756). Never send real assets. Place a test basket order, check the quoted amount and follow the redirect. A test payment can reach gateway state `test_paid` with status 0. The extension rejects all test notifications and never invoices or fulfills test orders.
+- **Test mode** uses test USDSP on Stapleport Testnet (78756). Never send real assets. Place a test basket order, check the quoted amount and follow the redirect. A test payment can reach gateway state `test_paid` with status 0. The extension rejects all test notifications and never invoices or fulfills test orders.
 - **Stock** is reserved by Bagisto for stock-managed products as soon as it creates the pending order, before the gateway redirect. This includes test and abandoned checkouts. Native pending-order events can trigger emails or third-party automations. Never ship based on order creation. Reconcile test, expired, failed and late payments against the gateway. Cancel unpaid pending orders through Bagisto when safe to release their reservations. The extension does not automatically cancel orders or release inventory.
 - **Retries** use the same session-bound checkout URL and merchant reference. If a redirect fails, retry that page in the original session. Check both systems before placing another order or manually changing an order. The gateway receives a random order reference, a generic name, amount, client IP and fixed URLs.
 - **Live mode** requires separate production configuration with both network settings set to `bsc`. The return page only displays information. Only a valid HTTPS EPay callback followed by a signed server-side order query can trigger payment. The extension checks both order IDs, merchant, asset, network, exact amount, paid state and stored Bagisto totals. It locks payment and order records before creating a paid invoice and transaction. Replays are acknowledged without creating duplicates. A paid physical order still needs shipment. Payment confirmation concerns the invoice address. Verify treasury settlement separately.

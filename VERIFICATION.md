@@ -1,4 +1,4 @@
-# SP Testnet payment checks
+# Stapleport Testnet payment checks
 
 On 2026-12-19 we exercised order creation through adapter probes and isolated EPay 0.1.0 instances, then sent free native USDSP on chain 78756. These are protocol checks. They do not cover an end-to-end purchase in every storefront. Each row below reached Collect `test_paid`, EPay status 0, and zero notification attempts. No mainnet transfers were made.
 
@@ -14,11 +14,24 @@ On 2026-12-19 we exercised order creation through adapter probes and isolated EP
 | Dujiao-Next | Transport substitution | 1.00 | [0x4a482668a0…](https://blockscan-test.stapleport.com/tx/0x4a482668a0f7abf7007a767ed2664660f948fb08994657e8e6ee98c9c8ea023b) |
 | getcodex-plus/store | Transport substitution | 1.01 | [0x14984fd388…](https://blockscan-test.stapleport.com/tx/0x14984fd388d8c46c6c159032e14dce51845ef123273c8d372e615d309ec03d39) |
 
-Dujiao-Next and getcodex-plus/store target BSC. For those two checks only, a temporary test transport verified the outgoing signature, substituted the test asset and signed the test request again. This does not establish native sandbox support in either submitted plugin.
+The original Dujiao-Next and getcodex-plus/store adapters targeted BSC only. For those two checks only, a temporary test transport verified the outgoing signature, substituted the test asset and signed the test request again. Those two historical runs have been superseded by native orders below.
 
 The [public demonstration](https://zwjkflc.github.io/collect-checkout/) was checked separately in a mobile-sized browser. A €9.90 sample at 1.0704 USD per EUR rounded up to [10.60 test USDSP](https://blockscan-test.stapleport.com/tx/0xd0446fd98f6ddc7a99b819023daa337304857afc7a831e786e508d987d77dee6). The page verified receipt without a wallet extension or any store connection. Injected wallet behavior was tested using a simulated provider. BSC settlement used simulated chain results.
 
 A second desktop browser run checked the displayed amount, rendered QR, clipboard address, [manual faucet request](https://blockscan-test.stapleport.com/tx/0xbb3ad893fdd36700e931394d8200eaafcb5f8b1f50b06b2142710c9d37b76360) and [wallet payment](https://blockscan-test.stapleport.com/tx/0x4c85b13b4863027a1db9409a671bc77c5578605b97e96eb9fcd772ac56ffb10c). The test injected an EIP-1193 provider that simulated adding and switching networks. An isolated wallet signed the real 78756 transfer and the page reached “Test payment confirmed”. We did not test a specific wallet extension.
+
+## Native sandbox orders
+
+All four adapters issued their own signed USDSP orders on 2026-12-19. The test harness routed the requests to isolated local gateways without rewriting payment fields or signatures. EUR orders used the gateway’s ECB quote. The CNY storefront used 720 fen per unit. Each payment ran in a 390 × 844 browser on the interactive merchant checkout, including QR rendering, clipboard, countdown, explorer links and automatic confirmation.
+
+| Adapter | Order | USDSP | Payment | Block and receipt |
+| --- | ---: | ---: | --- | --- |
+| [Dujiao-Next](verification/dujiao-test-channel.png) | €0.99 | 1.06 | No extension | [895](https://blockscan-test.stapleport.com/tx/0xe93e49e8f9caa6706465ddfefd463a1221dba17dd8ed267002873fd9d800bcfb) |
+| AI store | ¥7.21 | 1.01 | Wallet | [901](https://blockscan-test.stapleport.com/tx/0xcced390a7983ca7a3536bfb03131956bdf4cb8b55d76ce442d51671cda201e1d) |
+| ERPNext | €0.99 | 1.06 | No extension | [892](https://blockscan-test.stapleport.com/tx/0x314c539208f0d7f52475fb0640a4b8c1e014e2a6cf6eedb6e8da03d6e3dc06a7) |
+| Odoo | €0.99 | 1.06 | Wallet | [897](https://blockscan-test.stapleport.com/tx/0xbc53283adf2f74f26dcb332adcbc3af74b1462ff30a0748ec81e995dcc1020ba) |
+
+The no-extension flow created a one-use payer and requested free coins in the browser. The wallet flow called the faucet by address, simulated network addition and switching through an injected EIP-1193 provider and used a temporary signer for a real transfer. RPC receipts matched the destination and amount on chain 78756. The checkout showed “Test payment confirmed”. A signed gateway query returned `test_paid`, status 0 and no notification for each order. No production credit, stock movement or fulfillment was tested. Wallet prompts may differ in a real extension.
 
 ## Before staging
 
