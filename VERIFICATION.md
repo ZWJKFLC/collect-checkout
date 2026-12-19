@@ -17,3 +17,9 @@ On 2026-12-19 we exercised order creation through adapter probes and isolated EP
 Dujiao-Next and getcodex-plus/store target BSC. For those two checks only, a temporary test transport verified the outgoing signature, substituted the test asset and signed the test request again. This does not establish native sandbox support in either submitted plugin.
 
 The [public demonstration](https://zwjkflc.github.io/collect-checkout/) was checked separately in a mobile-sized browser. A €9.90 sample at 1.0704 USD per EUR rounded up to [10.60 test USDSP](https://blockscan-test.stapleport.com/tx/0xd0446fd98f6ddc7a99b819023daa337304857afc7a831e786e508d987d77dee6). The page verified receipt without a wallet extension or any store connection. Injected wallet behavior was tested using a simulated provider. BSC settlement used simulated chain results.
+
+A second desktop browser run checked the displayed amount, rendered QR, clipboard address, [manual faucet request](https://blockscan-test.stapleport.com/tx/0xbb3ad893fdd36700e931394d8200eaafcb5f8b1f50b06b2142710c9d37b76360) and [wallet payment](https://blockscan-test.stapleport.com/tx/0x4c85b13b4863027a1db9409a671bc77c5578605b97e96eb9fcd772ac56ffb10c). The test injected an EIP-1193 provider that simulated adding and switching networks. An isolated wallet signed the real 78756 transfer and the page reached “Test payment confirmed”. We did not test a specific wallet extension.
+
+## Before staging
+
+The local Bagisto installation reported 73 Composer advisories affecting 20 packages. Installing the Vendure development workspace reported 11 npm findings (5 moderate, 6 high). These counts include the test environments and do not establish which findings affect a deployed store. Audit the actual dependency tree and address applicable issues before going live. Do not use these test results as a security review.
