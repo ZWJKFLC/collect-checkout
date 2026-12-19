@@ -1,0 +1,11 @@
+node_modules/
+dist/
+host/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+*.sqlite*
+*.db*
+*.env*
+*.log
+vendor/
