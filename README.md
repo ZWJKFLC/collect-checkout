@@ -15,6 +15,8 @@ This is an independent integration, not an official release from any store platf
 - [Self-hosted pretix](pretix/README.md) for event payments
 - [Dujiao-Next proposal](https://github.com/dujiao-next/dujiao-next/pull/448) for USD and EUR stores
 - [AI store proposal](https://github.com/getcodex-plus/store/pull/4) for CNY orders with a merchant-set rate
+- [ERPNext 15](https://github.com/ZWJKFLC/stapleport_collect) for Sales Invoice Payment Requests in USD and EUR
+- [Odoo 19](https://github.com/ZWJKFLC/odoo-stapleport) for one-time orders in USD and EUR
 
 Install the [interactive checkout add-on](checkout/README.md) on your EPay host for the buyer controls and EUR quote endpoint below. Each plugin has separate installation steps. These are experimental source releases. The community [Vendure proposal](https://github.com/vendurehq/community-plugins/pull/74) targets that workspace's dependency versions.
 
@@ -27,6 +29,6 @@ Install the [interactive checkout add-on](checkout/README.md) on your EPay host 
 | Pay without a wallet extension | Below 100 USDSP, subject to faucet limits | Disabled |
 | Confirm a merchant payment | Never | After signed notification and independent verification |
 
-**Inventory depends on the store.** Dujiao-Next can reserve inventory before payment. Vendure's default allocation happens at settlement. Bagisto can reserve stock on a pending order and pretix holds quota for carts or pending orders. Use an isolated store or event, cancel abandoned orders and check expiry settings. Use the public demo for a preview without reservations.
+**Inventory depends on the store.** Dujiao-Next can reserve inventory before payment. ERPNext invoices and Odoo sales workflows control their own inventory. Vendure's default allocation happens at settlement. Bagisto can reserve stock on a pending order and pretix holds quota for carts or pending orders. Use an isolated store or event, cancel abandoned orders and check expiry settings. Use the public demo for a preview without reservations.
 
 [Read the SP transaction records and limitations](VERIFICATION.md). Live BSC behavior has only been simulated. Coinbase Wallet has previously displayed a risk warning for Stapleport. Stop if you see a warning.

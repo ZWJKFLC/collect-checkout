@@ -33,6 +33,15 @@ All four adapters issued their own signed USDSP orders on 2026-12-19. The test h
 
 The no-extension flow created a one-use payer and requested free coins in the browser. The wallet flow called the faucet by address, simulated network addition and switching through an injected EIP-1193 provider and used a temporary signer for a real transfer. RPC receipts matched the destination and amount on chain 78756. The checkout showed “Test payment confirmed”. A signed gateway query returned `test_paid`, status 0 and no notification for each order. No production credit, stock movement or fulfillment was tested. Wallet prompts may differ in a real extension.
 
+## Host checks separate from the public transfers
+
+- Dujiao-Next passed Go checks across 194 packages, 79 admin tests, the admin build and a browser check of the channel editor. A pending order may reserve stock.
+- The AI store passed 312 tests against an isolated PostgreSQL database and a production-build browser check of saving and reopening the channel. It uses CNY and a configured unit price.
+- On ERPNext 15 with MariaDB we submitted a USD Payment Request and exercised the guest endpoints. A status-zero notification left the invoice outstanding. With a simulated live gateway, two notifications produced one submitted Payment Entry.
+- On Odoo 19 with PostgreSQL all nine module tests passed on installation and again on upgrade. Live payment events were simulated.
+
+We compared the network name, chain ID, native currency, RPC and explorer passed to the wallet against the [chain registry](https://chainid.network/chains.json) for both networks. This does not verify the approval screen or guarantee that an installed wallet will accept the request without a warning.
+
 ## Before staging
 
 The local Bagisto installation reported 73 Composer advisories affecting 20 packages. Installing the Vendure development workspace reported 11 npm findings (5 moderate, 6 high). These counts include the test environments and do not establish which findings affect a deployed store. Audit the actual dependency tree and address applicable issues before going live. Do not use these test results as a security review.
