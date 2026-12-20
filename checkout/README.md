@@ -22,3 +22,5 @@ Test payments stay isolated from fulfillment. The automatic option creates a tem
 Live mode requires a separate gateway, database and store configuration. BSC transfers real USDT and requires BNB for gas. The server's signed callback and the merchant's independent check govern settlement. A buyer redirect alone proves nothing. Do not bypass wallet warnings. Review the integration and your own HTTPS deployment before using real funds.
 
 Wallet setup follows [Stapleport Testnet](https://chainlist.org/chain/78756) (78756, Stapleport USD, USDSP, 18 decimals) and [BNB Smart Chain Mainnet](https://chainlist.org/chain/56) (56, BNB). Existing custom networks keep their saved settings. Check the chain ID and RPC before approving any changes. Stop if the wallet reports a mismatch.
+
+Need help with setup or a test payment? Use `/ask` in [Collect support on Discord](https://discord.gg/R2mCNM9GgT). Keep keys, checkout links and customer details private.

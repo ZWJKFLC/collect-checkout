@@ -50,3 +50,5 @@ Install the [interactive checkout add-on](checkout/README.md) on your EPay host 
 **Inventory depends on the store.** Dujiao-Next can reserve inventory before payment. ERPNext invoices and Odoo sales workflows control their own inventory. Vendure's default allocation happens at settlement. Bagisto can reserve stock on a pending order and pretix holds quota for carts or pending orders. Use an isolated store or event, cancel abandoned orders and check expiry settings. Use the public demo for a preview without reservations.
 
 [Read the SP transaction records and limitations](VERIFICATION.md). Live BSC behavior has only been simulated. Coinbase Wallet has previously displayed a risk warning for Stapleport. Stop if you see a warning.
+
+Need help with setup or a test payment? Use `/ask` in [Collect support on Discord](https://discord.gg/R2mCNM9GgT). Keep keys, checkout links and customer details private.

@@ -68,3 +68,5 @@ Four integration cases use the real gateway on `127.0.0.1:17371` with a simulate
 For an optional separate testnet invoice, run `python tests/testnet_probe.py 1.00` against a local test gateway with the test service's `EPAY_NETWORK`, `EPAY_ORIGIN`, `EPAY_PID`, `EPAY_KEY`, `EPAY_NOTIFY_URL`, `EPAY_RETURN_URL` and `EPAY_PORT` exported. This script uses loopback HTTP, requires `sp-testnet`, creates and queries an invoice and never sends funds. Pass a second argument to retry a specific merchant reference.
 
 Licensed under AGPL-3.0-only. Code, tests and documentation were prepared with OpenAI Codex assistance. No independent security audit has been performed.
+
+Need help with setup or a test payment? Use `/ask` in [Collect support on Discord](https://discord.gg/R2mCNM9GgT). Keep keys, checkout links and customer details private.

@@ -74,3 +74,5 @@ node packages/Stapleport/Collect/tests/gateway.mjs /absolute/path/to/Stapleport_
 ```
 
 The test uses the real gateway with in-memory SQLite, simulated Collect and FX responses and a loopback transport on ports 17351–17353. It exercises Bagisto's payment registry, order creation, inventory reservation and cancellation, redirect retry, callback and return routes, invoice creation, replay protection and testnet isolation. It rolls back its database transaction. It does not verify live TLS, browser checkout, chain settlement or production integrations.
+
+Need help with setup or a test payment? Use `/ask` in [Collect support on Discord](https://discord.gg/R2mCNM9GgT). Keep keys, checkout links and customer details private.
