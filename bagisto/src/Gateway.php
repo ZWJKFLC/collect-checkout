@@ -4,31 +4,34 @@ declare(strict_types=1);
 
 namespace Stapleport\Bagisto;
 
-use Closure;
 use UnexpectedValueException;
 
-final readonly class Gateway
+class Gateway
 {
-    public string $asset;
+    private const ZERO = '0x0000000000000000000000000000000000000000';
+
+    public readonly string $asset;
+    public readonly string $hub;
+    public readonly string $token;
+    public readonly int $chainId;
+    public readonly string $rpc;
 
     public function __construct(
-        public string $network,
-        public string $pid,
-        private string $key,
-        public string $origin,
-        private string $notify,
-        private string $back,
-        private Closure $post,
+        public readonly string $network,
+        public readonly string $treasury,
+        string $rpc = '',
     ) {
         self::check(in_array($network, ['sp-testnet', 'bsc'], true));
-        self::check((bool) preg_match('/^[1-9][0-9]{0,11}$/D', $pid));
-        self::check((bool) preg_match('/^[!-~]{32,128}$/D', $key));
-        foreach ([$origin, $notify, $back] as $url) {
-            self::check((bool) preg_match('~^https://[a-z0-9.-]+\.[a-z]{2,}(/[a-zA-Z0-9._/-]+)?$~D', $url));
-            self::check((bool) filter_var($url, FILTER_VALIDATE_URL));
-        }
-        self::check(! parse_url($origin, PHP_URL_PATH) && $notify !== $back);
-        $this->asset = $network === 'bsc' ? 'usdt' : 'usdsp';
+        $bsc = $network === 'bsc';
+        $this->asset = $bsc ? 'usdt' : 'usdsp';
+        $this->chainId = $bsc ? 56 : 78756;
+        $this->hub = $bsc ? '0x16c171e909c29d86267150f004bdd26a6b0d2743' : '0xc8e7104416d30bd58782d373ec59b4d4066fc8f1';
+        $this->token = $bsc ? '0x55d398326f99059ff775485246999027b3197955' : self::ZERO;
+        $this->rpc = $rpc !== '' ? $rpc : ($bsc ? 'https://bsc-dataseed.bnbchain.org' : 'https://rpc-test.stapleport.com');
+        self::check((bool) preg_match('/^0x[0-9a-f]{40}$/D', $treasury)
+            && ! in_array($treasury, [self::ZERO, $this->hub, $this->token], true));
+        self::check(! str_contains($this->rpc, chr(92)) && (bool) filter_var($this->rpc, FILTER_VALIDATE_URL)
+            && (bool) preg_match('~^https://[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?::[0-9]+)?(?:/[^#]*)?$~D', $this->rpc));
     }
 
     public static function amount(string $amount): string
@@ -39,74 +42,6 @@ final readonly class Gateway
         return $parts[1].'.'.str_pad($parts[2] ?? '', 2, '0');
     }
 
-    public function create(string $reference, string $amount, string $ip): array
-    {
-        self::check((bool) filter_var($ip, FILTER_VALIDATE_IP));
-        $result = $this->request('/mapi.php', [
-            'out_trade_no' => $reference,
-            'type' => $this->asset,
-            'money' => self::amount($amount),
-            'name' => 'Bagisto order',
-            'clientip' => $ip,
-            'notify_url' => $this->notify,
-            'return_url' => $this->back,
-        ]);
-        self::check(self::validId($result['trade_no'] ?? null));
-        self::check((bool) preg_match('~^'.preg_quote($this->origin, '~').'/pay/[0-9a-f]{32}$~D', $result['payurl'] ?? ''));
-
-        return $result;
-    }
-
-    public function notification(string $query): array
-    {
-        self::check($this->network === 'bsc' && strlen($query) <= 8192);
-        $fields = [];
-        foreach (explode('&', $query) as $pair) {
-            $parts = explode('=', $pair, 2);
-            self::check(count($parts) === 2 && ! isset($fields[$parts[0]]));
-            $fields[$parts[0]] = urldecode($parts[1]);
-        }
-        self::check(count($fields) === 9
-            && ($fields['sign_type'] ?? null) === 'MD5'
-            && ($fields['pid'] ?? null) === $this->pid
-            && ($fields['type'] ?? null) === 'usdt'
-            && ($fields['name'] ?? null) === 'Bagisto order'
-            && ($fields['trade_status'] ?? null) === 'TRADE_SUCCESS'
-            && self::validId($fields['trade_no'] ?? null)
-            && self::validId($fields['out_trade_no'] ?? null)
-            && isset($fields['money'], $fields['sign'])
-            && self::amount($fields['money']) === $fields['money']
-            && hash_equals($this->signature($fields), $fields['sign']));
-
-        return $fields;
-    }
-
-    public function query(string $reference, string $trade, string $amount): array
-    {
-        $result = $this->request('/api.php', [
-            'act' => 'order',
-            'out_trade_no' => $reference,
-            'trade_no' => $trade,
-        ]);
-        self::check(($result['out_trade_no'] ?? null) === $reference
-            && ($result['trade_no'] ?? null) === $trade
-            && ($result['pid'] ?? null) === (int) $this->pid
-            && ($result['name'] ?? null) === 'Bagisto order'
-            && ($result['network'] ?? null) === $this->network
-            && ($result['type'] ?? null) === $this->asset
-            && ($result['currency'] ?? null) === strtoupper($this->asset)
-            && ($result['money'] ?? null) === $amount);
-
-        return $result;
-    }
-
-    public function confirm(string $reference, string $trade, string $amount): void
-    {
-        self::check($this->network === 'bsc');
-        $result = $this->query($reference, $trade, $amount);
-        self::check(($result['status'] ?? null) === 1 && ($result['collect_status'] ?? null) === 'paid');
-    }
-
     public static function check(bool $condition): void
     {
         if (! $condition) {
@@ -114,33 +49,116 @@ final readonly class Gateway
         }
     }
 
-    private function request(string $path, array $fields): array
+    public function call(string $method, array $params): mixed
     {
-        $fields['pid'] = $this->pid;
-        $fields['sign_type'] = 'MD5';
-        $fields['sign'] = $this->signature($fields);
-        $result = ($this->post)($this->origin.$path, $fields);
-        self::check(($result['code'] ?? null) === 1);
-
-        return $result;
+        return $this->batch([[$method, $params]])[0];
     }
 
-    private function signature(array $fields): string
+    protected function batch(array $calls): array
     {
-        unset($fields['sign'], $fields['sign_type']);
-        ksort($fields, SORT_STRING);
-        $pairs = [];
-        foreach ($fields as $key => $value) {
-            if ($value !== '') {
-                $pairs[] = $key.'='.$value;
-            }
+        return Rpc::batch($this->rpc, $calls);
+    }
+
+    private static function height(mixed $value): bool
+    {
+        return is_string($value) && (bool) preg_match('/^0x[1-9a-f][0-9a-f]{0,11}$/D', $value);
+    }
+
+    private static function digest(mixed $value): bool
+    {
+        return is_string($value) && (bool) preg_match('/^0x[0-9a-f]{64}$/D', $value) && $value !== '0x'.str_repeat('0', 64);
+    }
+
+    private static function word(string $hex): string
+    {
+        return str_pad($hex, 64, '0', STR_PAD_LEFT);
+    }
+
+    private static function words(mixed $value, int $count): array
+    {
+        self::check(is_string($value) && strlen($value) === 2 + 64 * $count
+            && (bool) preg_match('/^0x[0-9a-fA-F]+$/D', $value));
+
+        return str_split(strtolower(substr($value, 2)), 64);
+    }
+
+    private static function deployed(mixed $code): bool
+    {
+        return is_string($code) && strlen($code) % 2 === 0 && (bool) preg_match('/^0x[0-9a-fA-F]+$/D', $code)
+            && trim(substr($code, 2), '0') !== '';
+    }
+
+    private static function decimal(string $word): string
+    {
+        $number = '0';
+        foreach (str_split($word, 4) as $part) {
+            $number = bcadd(bcmul($number, '65536', 0), (string) hexdec($part), 0);
         }
 
-        return md5(implode('&', $pairs).$this->key);
+        return $number;
     }
 
-    private static function validId(mixed $value): bool
+    public function snapshot(string $path, ?object $saved = null): array
     {
-        return is_string($value) && (bool) preg_match('/^[a-f0-9]{32}$/D', $value);
+        self::check((bool) preg_match('/^0x[0-9a-f]{64}$/D', $path));
+        $header = static fn (string $tag) => ['eth_getBlockByNumber', [$tag, false]];
+        $calls = [['eth_chainId', []], $header('finalized')];
+        if ($saved) {
+            self::check(self::height($saved->block ?? null) && self::digest($saved->hash ?? null));
+            $calls[] = $header($saved->block);
+        }
+        $results = $this->batch($calls);
+        [$chain, $head] = $results;
+        $block = $head['number'] ?? null;
+        $hash = $head['hash'] ?? null;
+        $timestamp = $head['timestamp'] ?? null;
+        self::check($chain === '0x'.dechex($this->chainId) && self::height($block)
+            && self::digest($hash) && self::height($timestamp));
+        $time = hexdec($timestamp);
+        self::check($time <= time() + 15 && ($this->network === 'sp-testnet' || $time >= time() - 90));
+        if ($saved) {
+            self::check(($results[2]['number'] ?? null) === $saved->block && ($results[2]['hash'] ?? null) === $saved->hash
+                && hexdec($block) >= hexdec($saved->block) && ($block !== $saved->block || $hash === $saved->hash));
+        }
+
+        $owner = self::word(substr($this->treasury, 2));
+        $token = self::word(substr($this->token, 2));
+        $key = substr($path, 2);
+        $code = static fn (string $to) => ['eth_getCode', [$to, $block]];
+        $read = static fn (string $to, string $data) => ['eth_call', [compact('to', 'data'), $block]];
+        $calls = [
+            $code($this->hub),
+            $read($this->hub, '0xe51a9fea'),
+            $read($this->hub, '0xe79bd9dd'.$owner.$key),
+            $read($this->hub, '0x25b9516b'.$owner.self::word('40').self::word('1').self::word('20')
+                .$token.self::word('40').self::word('1').$key),
+        ];
+        if ($this->token !== self::ZERO) {
+            $calls[] = $code($this->token);
+            $calls[] = $read($this->token, '0x313ce567');
+        }
+        $reads = $this->batch($calls);
+        self::check(self::deployed($reads[0]) && self::words($reads[1], 1)[0] === self::word('1'));
+        if ($this->token !== self::ZERO) {
+            self::check(self::deployed($reads[4]) && self::words($reads[5], 1)[0] === self::word('12'));
+        }
+        $wallet = self::words($reads[2], 1)[0];
+        $address = '0x'.substr($wallet, 24);
+        self::check($wallet === self::word(substr($address, 2))
+            && ! in_array($address, [self::ZERO, $this->token, $this->hub, $this->treasury], true)
+            && (! $saved || ($saved->address ?? null) === $address));
+        $row = self::words($reads[3], 12);
+        self::check(array_slice($row, 0, 9) === [
+            self::word('20'), self::word('1'), self::word('20'), self::word('40'),
+            $row[11], self::word('1'), $key, $token, $wallet,
+        ] && $row[11] !== str_repeat('f', 64));
+        $balance = self::decimal($row[9]);
+        $received = self::decimal($row[11]);
+        self::check($received === bcadd($balance, self::decimal($row[10]), 0));
+        $after = $this->batch([$header($block)])[0];
+        self::check(($after['number'] ?? null) === $block && ($after['hash'] ?? null) === $hash
+            && ($after['timestamp'] ?? null) === $timestamp);
+
+        return compact('address', 'block', 'hash', 'received', 'balance', 'time');
     }
 }

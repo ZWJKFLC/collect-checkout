@@ -2,6 +2,9 @@
 
 use Stapleport\Bagisto\Gateway;
 use Stapleport\Bagisto\Quote;
+use Stapleport\Bagisto\Rpc;
+
+require __DIR__.'/../src/Rpc.php';
 
 require __DIR__.'/../src/Gateway.php';
 require __DIR__.'/../src/Quote.php';
@@ -17,48 +20,6 @@ function rejects(Closure $scenario): void
     throw new RuntimeException('Accepted invalid input');
 }
 
-$key = bin2hex(random_bytes(32));
-$reference = bin2hex(random_bytes(16));
-$trade = bin2hex(random_bytes(16));
-$origin = 'https://pay.example.org';
-$notify = 'https://store.example.org/stapleport/notify';
-$back = 'https://store.example.org/stapleport/return';
-$paid = [
-    'code' => 1, 'status' => 1, 'collect_status' => 'paid', 'type' => 'usdt',
-    'currency' => 'USDT', 'network' => 'bsc', 'pid' => 1234, 'name' => 'Bagisto order',
-    'money' => '12.50', 'out_trade_no' => $reference, 'trade_no' => $trade,
-];
-$response = $paid;
-$post = static function (string $url, array $fields) use (&$response, $reference, $trade, $key): array {
-    if (str_ends_with($url, '/api.php')) {
-        Gateway::check(! isset($fields['key']) && $fields['sign_type'] === 'MD5'
-            && $fields['sign'] === md5("act=order&out_trade_no=$reference&pid=1234&trade_no=$trade".$key));
-    }
-
-    return $response;
-};
-$gateway = new Gateway('bsc', '1234', $key, $origin, $notify, $back, $post);
-$test = new Gateway('sp-testnet', '1234', $key, $origin, $notify, $back, $post);
-$callback = "money=12.50&name=Bagisto order&out_trade_no=$reference&pid=1234&trade_no=$trade&trade_status=TRADE_SUCCESS&type=usdt";
-$query = str_replace(' ', '+', $callback).'&sign_type=MD5&sign='.md5($callback.$key);
-Gateway::check($gateway->notification($query)['trade_no'] === $trade);
-$gateway->confirm($reference, $trade, '12.50');
-rejects(fn () => $test->notification($query));
-rejects(fn () => $test->confirm($reference, $trade, '12.50'));
-rejects(fn () => $gateway->notification($query.'&pid=1234'));
-rejects(fn () => $gateway->notification($query.'&other=1'));
-rejects(fn () => $gateway->notification(str_replace('12.50', '12.51', $query)));
-rejects(fn () => new Gateway('bsc', '1234', $key, 'http://pay.example.org', $notify, $back, $post));
-foreach ([
-    'code' => -1, 'pid' => 1235, 'network' => 'sp-testnet', 'currency' => 'USDSP',
-    'type' => 'usdsp', 'money' => '12.500', 'status' => 0, 'collect_status' => 'test_paid',
-    'trade_no' => $reference, 'out_trade_no' => $trade, 'name' => 'Other order',
-] as $field => $wrong) {
-    $response = [$field => $wrong] + $paid;
-    rejects(fn () => $gateway->confirm($reference, $trade, '12.50'));
-}
-$response = ['code' => 1, 'trade_no' => $trade, 'payurl' => 'https://pay.example.org.evil.example/pay/'.$trade];
-rejects(fn () => $gateway->create($reference, '12.50', '127.0.0.1'));
 foreach (['', '0', '0.00', '-1.00', '1.001', '1e4', '1.00 ', '01', '1000000000000'] as $bad) {
     rejects(fn () => Gateway::amount($bad));
 }
@@ -75,4 +36,96 @@ foreach (['0', '1.23e4', '-0.1', 1.1723, '1.0000000000001'] as $rate) {
     rejects(fn () => Quote::convert('12.50', ['usd' => $rate] + $fx, $today));
 }
 rejects(fn () => Quote::convert('12.50', ['currency' => 'USD'] + $fx, $today));
-echo "PASS signature, dual IDs, gateway fields, test isolation, exact amounts and EUR conversion\n";
+
+function word(string $value): string
+{
+    return str_pad($value, 64, '0', STR_PAD_LEFT);
+}
+
+final class FixtureGateway extends Gateway
+{
+    public array $replies;
+    public array $requests = [];
+
+    protected function batch(array $calls): array
+    {
+        $this->requests[] = $calls;
+
+        return array_shift($this->replies);
+    }
+}
+
+$owner = '0x'.str_repeat('1', 40);
+$path = '0x'.str_repeat('3', 64);
+$gateway = new FixtureGateway('bsc', $owner);
+$wallet = '0x'.str_repeat('2', 40);
+$saved = (object) ['block' => '0xff', 'hash' => '0x'.str_repeat('a', 64), 'address' => $wallet];
+$head = ['number' => '0x100', 'hash' => '0x'.str_repeat('b', 64), 'timestamp' => '0x'.dechex(time())];
+$old = ['number' => $saved->block, 'hash' => $saved->hash];
+$row = array_map('word', [
+    '20', '1', '20', '40', '10000000000000001', '1', substr($path, 2), substr($gateway->token, 2),
+    substr($wallet, 2), '10000000000000000', '1', '10000000000000001',
+]);
+$valid = [
+    ['0x38', $head, $old],
+    ['0x01', '0x'.word('1'), '0x'.$row[8], '0x'.implode($row), '0xff', '0x'.word('12')],
+    [$head],
+];
+$gateway->replies = $valid;
+$snapshot = $gateway->snapshot($path, $saved);
+Gateway::check($snapshot['balance'] === '18446744073709551616' && $snapshot['received'] === '18446744073709551617'
+    && $snapshot['address'] === $wallet && $snapshot['time'] === hexdec($head['timestamp']));
+Gateway::check($gateway->requests[0][1][1] === ['finalized', false] && $gateway->requests[0][2][1] === ['0xff', false]);
+foreach ($gateway->requests[1] as [, $args]) {
+    Gateway::check($args[1] === '0x100');
+}
+foreach ([
+    [0, 0, '0x1'], [0, 1, ['number' => '0xf'] + $head], [0, 1, ['number' => '0xff'] + $head],
+    [0, 1, ['timestamp' => '0x'.dechex(time() - 100)] + $head],
+    [0, 1, ['timestamp' => '0x'.dechex(time() + 30)] + $head],
+    [0, 2, $head], [0, 2, ['hash' => $head['hash']] + $old],
+    [1, 0, '0x00'], [1, 1, '0x1'], [1, 2, '0x'.word('0')], [1, 3, $valid[1][3].'00'],
+    [1, 4, '0x'], [1, 5, '0x'.word('6')], [2, 0, $old],
+] as [$group, $index, $wrong]) {
+    $gateway->replies = $valid;
+    $gateway->replies[$group][$index] = $wrong;
+    rejects(fn () => $gateway->snapshot($path, $saved));
+}
+foreach (array_keys($row) as $index) {
+    $gateway->replies = $valid;
+    $gateway->replies[1][3] = '0x'.implode(array_replace($row, [$index => word('0')]));
+    rejects(fn () => $gateway->snapshot($path, $saved));
+}
+$gateway->replies = $valid;
+rejects(fn () => $gateway->snapshot($path, (object) (['address' => $owner] + (array) $saved)));
+rejects(fn () => $gateway->snapshot($path."\n"));
+rejects(fn () => new Gateway('base', $owner));
+foreach ([$gateway->hub, $gateway->token, '0x'.str_repeat('0', 40), '0xabc'] as $bad) {
+    rejects(fn () => new Gateway('bsc', $bad));
+}
+foreach (['http://rpc.example.org', 'https://user@rpc.example.org', 'https://rpc.example.org/#x'] as $bad) {
+    rejects(fn () => new Gateway('bsc', $owner, $bad));
+}
+$reply = ['jsonrpc' => '2.0', 'id' => 1, 'result' => 'first'];
+$second = ['id' => 2, 'result' => 'second'] + $reply;
+Gateway::check(Rpc::decode(json_encode([$second, $reply]), 2) === ['first', 'second']);
+foreach ([$reply, ['id' => '2'] + $second, ['error' => null] + $second, ['result' => null] + $second,
+    ['jsonrpc' => '1.0'] + $second, ['id' => 3] + $second] as $bad) {
+    rejects(fn () => Rpc::decode(json_encode([$reply, $bad]), 2));
+}
+rejects(fn () => Rpc::decode('[]', 1));
+rejects(fn () => Rpc::decode('invalid', 1));
+echo "PASS finalized snapshots, cumulative receipts, invalid RPC, exact amounts and EUR conversion\n";
+
+if (in_array('--live', $argv, true)) {
+    foreach ([
+        'bsc' => '0x2bc85fdc5f6691fb5f03ff2b40b719d4cdc75416',
+        'sp-testnet' => '0x0e9c02eef15a5aa8cff580bc8cdfd001b923f19f',
+    ] as $network => $expected) {
+        $live = new Gateway($network, $owner);
+        $before = $live->snapshot($path);
+        $after = $live->snapshot($path, (object) $before);
+        Gateway::check($expected === $before['address'] && $before['address'] === $after['address'] && bccomp($after['received'], $before['received'], 0) >= 0);
+        echo "PASS $network {$before['block']} to {$after['block']} {$after['address']}\n";
+    }
+}

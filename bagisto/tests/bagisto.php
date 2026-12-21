@@ -2,10 +2,12 @@
 
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
+use phpseclib4\Crypt\Hash;
 use Stapleport\Bagisto\Collect;
 use Stapleport\Bagisto\Gateway;
 use Webkul\Checkout\Facades\Cart;
@@ -30,63 +32,115 @@ function expectCollect(bool $condition, string $message): void
 }
 
 expectCollect(app()->environment('testing') && str_ends_with(DB::connection()->getDatabaseName(), '_test')
-    && config('app.url') === 'https://store.example.org' && getenv('COLLECT_FIXTURE_KEY'), 'Use an isolated test store and gateway.mjs.');
+    && config('app.url') === 'https://store.example.org', 'Use an isolated test store.');
 
+$real = getenv('SP_REAL_TEST') === '1';
+$total = $real && getenv('SP_TEST_AMOUNT') !== false ? getenv('SP_TEST_AMOUNT') : '12.50';
+expectCollect(preg_match('/^(0|[1-9]\d{0,6})(?:\.\d{1,2})?$/D', $total) === 1 && bccomp($total, '0', 2) > 0, 'Invalid SP_TEST_AMOUNT.');
+$total = bcadd($total, '0', 2);
+$treasury = $real ? strtolower((string) getenv('SP_TEST_TREASURY')) : '0x'.str_repeat('1', 40);
+expectCollect(preg_match('/^0x[0-9a-f]{40}$/D', $treasury) === 1, 'Set SP_TEST_TREASURY to a testnet wallet address.');
 Mail::fake();
 Queue::fake();
 config([
     'stapleport.enabled' => true,
-    'stapleport.origin' => 'https://pay.example.org',
-    'stapleport.pid' => '1234',
-    'stapleport.key' => getenv('COLLECT_FIXTURE_KEY'),
+    'stapleport.treasury' => $treasury,
+    'stapleport.rpc' => $real ? (getenv('SP_TEST_RPC') ?: '') : '',
+    'stapleport.eur_rate' => '1.1723',
+    'stapleport.eur_date' => gmdate('Y-m-d'),
 ]);
 session()->start();
-Http::preventStrayRequests();
-$fxCalls = 0;
-$fxAvailable = false;
-Http::fake(function ($request) use (&$fxCalls, &$fxAvailable) {
-    if ($request->url() === 'https://pay.example.org/fx/eur' && $request->method() === 'GET') {
-        $fxCalls++;
+if (! $real) {
+    Http::preventStrayRequests();
+    Http::fake(static function ($request) {
+        config(['fixture.calls' => config('fixture.calls', 0) + 1]);
+        if (! config('stapleport.sponsor') || $request->url() !== 'https://api.stapleport.com/v1/orders') {
+            throw new RuntimeException('Unexpected request');
+        }
+        if (config('fixture.down')) {
+            return Http::response([], 503);
+        }
+        $order = $request->data();
+        $order['path'] = '0x'.bin2hex((new Hash('keccak256'))->hash($order['channel']));
+        $order['wallet_address'] = '0x'.substr(hash('sha256', $order['path']), 0, 40);
+        $order['token'] = ['address' => $order['token']];
+        $order['received_base'] = '0';
+        $order['expect_amount'] = bcmul($order['expect_amount'], '1000000000000000000', 0);
 
-        return Http::response(['currency' => 'EUR', 'usd' => '1.1723', 'date' => gmdate('Y-m-d')], $fxAvailable ? 200 : 503);
-    }
+        return Http::response(['success' => true, 'order' => $order], 201);
+    });
+    app()->bind(Gateway::class, static fn () => new class(config('stapleport.network'), config('stapleport.treasury')) extends Gateway
+    {
+        public function snapshot(string $path, ?object $saved = null): array
+        {
+            $received = config('fixture.received');
 
-    $port = config('stapleport.network') === 'bsc' ? 17351 : 17352;
-    expectCollect(str_starts_with($request->url(), 'https://pay.example.org/'), 'Unexpected endpoint');
-    $curl = curl_init('http://127.0.0.1:'.$port.parse_url($request->url(), PHP_URL_PATH));
-    curl_setopt_array($curl, [
-        CURLOPT_POSTFIELDS => $request->body(),
-        CURLOPT_HTTPHEADER => ['Content-Type: application/x-www-form-urlencoded'],
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_PROXY => '',
-        CURLOPT_TIMEOUT => 5,
-    ]);
-    $body = curl_exec($curl);
-
-    return Http::response($body, curl_getinfo($curl, CURLINFO_HTTP_CODE));
-});
+            return [
+                'address' => '0x'.substr(hash('sha256', $path), 0, 40),
+                'block' => $saved ? '0x2' : '0x1',
+                'hash' => '0x'.str_repeat('a', 64),
+                'received' => $received,
+                'balance' => $received,
+                'time' => time(),
+            ];
+        }
+    });
+}
 
 function callCollect(string $url)
 {
     $request = Request::create($url);
-    if (! str_contains($url, '/checkout/')) {
-        return app(Illuminate\Contracts\Http\Kernel::class)->handle($request);
-    }
     $request->setLaravelSession(session()->driver());
     app()->instance('request', $request);
 
     return app('router')->getRoutes()->match($request)->run();
 }
 
+function collectStatus(string $url, int $retries = 0): array
+{
+    $response = callCollect($url);
+    while ($response->getStatusCode() === 503 && $retries-- > 0) {
+        sleep(5);
+        $response = callCollect($url);
+    }
+    expectCollect($response->isSuccessful(), 'Status returned HTTP '.$response->getStatusCode());
+    $result = json_decode($response->getContent(), true, flags: JSON_THROW_ON_ERROR);
+    expectCollect(isset($result['state'], $result['received']), 'Malformed status');
+
+    return $result;
+}
+
+$cases = $real ? [['sp-testnet', 'USD', 'real']] : [
+    ['sp-testnet', 'USD', 'test_received'],
+    ['sp-testnet', 'USD', 'paid'],
+    ['bsc', 'USD', 'paid'],
+    ['bsc', 'EUR', 'paid'],
+    ['bsc', 'USD', 'cancelled'],
+    ['bsc', 'USD', 'modified'],
+    ['bsc', 'USD', 'overpaid'],
+    ['bsc', 'USD', 'expired'],
+    ['bsc', 'USD', 'late'],
+    ['sp-testnet', 'USD', 'disabled'],
+    ['bsc', 'USD', 'registered'],
+    ['bsc', 'USD', 'unavailable'],
+];
+
 DB::beginTransaction();
 try {
-    foreach ([['sp-testnet', 'USD'], ['bsc', 'USD'], ['bsc', 'EUR']] as [$network, $currency]) {
-        config(['stapleport.network' => $network]);
+    foreach ($cases as [$network, $currency, $case]) {
+        config([
+            'stapleport.network' => $network,
+            'stapleport.test_invoices' => $network === 'sp-testnet' && $case !== 'test_received',
+            'stapleport.sponsor' => in_array($case, ['registered', 'unavailable'], true),
+            'fixture.down' => $case === 'unavailable',
+            'fixture.calls' => 0,
+            'fixture.received' => '0',
+        ]);
         $physical = $currency === 'USD';
         $product = $physical ? Product::factory()->simple()->create() : Product::factory()->virtual()->create();
         $cart = Basket::factory()->create([
-            'grand_total' => '12.50', 'base_grand_total' => '12.50',
-            'sub_total' => '12.50', 'base_sub_total' => '12.50',
+            'grand_total' => $total, 'base_grand_total' => $total,
+            'sub_total' => $total, 'base_sub_total' => $total,
             'cart_currency_code' => $currency, 'base_currency_code' => $currency, 'channel_currency_code' => $currency,
             'items_qty' => 1, 'is_active' => 1,
         ]);
@@ -114,66 +168,127 @@ try {
             'type' => $product->type,
             'sku' => $product->sku,
             'name' => 'Test item',
-        ] + array_fill_keys(['price', 'price_incl_tax', 'base_price', 'base_price_incl_tax', 'total', 'total_incl_tax', 'base_total', 'base_total_incl_tax'], '12.50'));
+        ] + array_fill_keys(['price', 'price_incl_tax', 'base_price', 'base_price_incl_tax', 'total', 'total_incl_tax', 'base_total', 'base_total_incl_tax'], $total));
         Cart::setCart($cart->fresh());
         $method = app(Collect::class);
         if ($currency === 'EUR') {
-            expectCollect(! $method->isAvailable(), 'Accepted failed FX service');
-            $fxAvailable = true;
+            config(['stapleport.eur_date' => '2000-01-01']);
+            expectCollect(! $method->isAvailable(), 'Accepted stale FX rate');
+            config(['stapleport.eur_date' => gmdate('Y-m-d')]);
         }
         expectCollect($method->isAvailable(), 'Method unavailable');
         $method->getCart()->cart_currency_code = 'GBP';
         expectCollect(! $method->isAvailable(), 'Accepted GBP');
         $method->getCart()->cart_currency_code = $currency;
         $entry = collect(Payment::getPaymentMethods())->firstWhere('method', 'stapleport');
-        expectCollect($entry['method_title'] === 'Stapleport Collect' && str_contains($entry['description'], '12.50'), 'Missing disclosure');
+        expectCollect($entry['method_title'] === 'Stapleport Collect' && str_contains($entry['description'], $total), 'Missing disclosure');
         $url = Payment::getRedirectUrl($cart->fresh());
         if ($physical) {
             expectCollect($product->ordered_inventories()->sum('qty') == 1, 'Expected reservation before redirect');
         }
-        $fxAvailable = false;
-        session()->forget('stapleport.fx');
-        $response = callCollect($url);
-        expectCollect($response->isRedirect() && str_starts_with($response->getTargetUrl(), 'https://pay.example.org/pay/'), 'Gateway redirect failed');
-        expectCollect(callCollect($url)->getTargetUrl() === $response->getTargetUrl(), 'Retry changed checkout');
-        $row = DB::table('stapleport_payments')->where('reference', basename($url))->first();
-        expectCollect($row->amount === ($currency === 'EUR' ? '14.66' : '12.50')
-            && $row->order_currency === $currency && $row->order_amount === '12.50', 'Price changed');
+        $reference = basename($url);
+        $payments = DB::table('stapleport_payments')->where('reference', $reference);
+        $row = $payments->first();
+        expectCollect($row && $row->network === $network && $row->treasury === $treasury
+            && $row->amount === ($currency === 'EUR' ? '14.66' : $total)
+            && $row->order_currency === $currency && $row->order_amount === $total, 'Wrong payment details');
+        if (! $real) {
+            expectCollect(config('fixture.calls') === (config('stapleport.sponsor') ? 1 : 0)
+                && $row->sponsor === (config('stapleport.sponsor') ? $case : 'off'), 'Invalid sponsorship');
+        }
+        $status = config('app.url').'/stapleport/status/'.$reference;
+        $key = 'stapleport.'.$reference;
+        $access = session()->pull($key);
+        foreach ([$url, $status] as $endpoint) {
+            expectCollect(in_array(callCollect($endpoint)->getStatusCode(), [403, 404], true), 'Missing session allowed');
+        }
+        session()->put($key, $access);
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $page = callCollect($url);
+            expectCollect($page->isSuccessful() && str_contains(strtolower($page->getContent()), strtolower($row->address))
+                && str_contains($page->getContent(), $row->amount), 'Checkout details missing');
+        }
+        expectCollect($payments->value('address') === $row->address, 'Retry changed address');
+        if (getenv('SP_RENDER')) {
+            file_put_contents(getenv('SP_RENDER').'/'.$network.'.html', $page->getContent());
+        }
         $invoices = DB::table('invoices')->where('order_id', $row->order_id);
         $transactions = DB::table('order_transactions')->where('order_id', $row->order_id);
-        $query = file_get_contents('http://127.0.0.1:17353/');
-        $result = app(Gateway::class)->query($row->reference, $row->trade, $row->amount);
-        expectCollect(callCollect(route('stapleport.return').$query)->isSuccessful() && ! $invoices->exists(), 'Return invoiced');
-        $endpoint = route('stapleport.notify');
-        if ($network === 'sp-testnet') {
-            expectCollect($query === '' && $result['status'] === 0 && $result['collect_status'] === 'test_paid', 'Test isolation');
-            expectCollect(callCollect($endpoint.'?trade_status=TRADE_SUCCESS')->getStatusCode() === 400
-                && ! $invoices->exists() && ! $transactions->exists(), 'Invoiced test order');
-            expectCollect($product->ordered_inventories()->sum('qty') == 1, 'Test inventory unexpectedly released');
-            app(OrderRepository::class)->cancel($row->order_id);
-            expectCollect($product->ordered_inventories()->sum('qty') == 0, 'Reservation still held after cancellation');
-            echo "SP 78756 test_paid, no callback, no invoice or transaction, manual cancellation released reservation\n";
+        $order = DB::table('orders')->where('id', $row->order_id);
+        $unpaid = static function () use ($payments, $invoices, $transactions, $case) {
+            expectCollect(! $invoices->exists() && ! $transactions->exists() && $payments->value('paid_at') === null,
+                "Unexpected settlement for $case");
+        };
+        $initial = collectStatus($status, $real ? 2 : 0);
+        expectCollect($initial['state'] === 'pending' && bccomp($initial['received'], '0', 18) === 0, 'Not initially pending');
+        $unpaid();
+        if ($real) {
+            echo "TEST ONLY 78756 address=$row->address amount=$row->amount reference=$reference\n";
+            fflush(STDOUT);
+            $deadline = time() + 600;
+            do {
+                sleep(5);
+                $result = collectStatus($status, 2);
+            } while ($result['state'] === 'pending' && time() < $deadline);
+        } else {
+            $wei = bcmul($row->amount, '1000000000000000000', 0);
+            if ($case === 'paid') {
+                config(['fixture.received' => '1000000000000000000']);
+                $partial = collectStatus($status);
+                expectCollect($partial['state'] === 'pending' && bccomp($partial['received'], '1', 18) === 0, 'Wrong partial status');
+                $unpaid();
+            } elseif ($case === 'disabled') {
+                config(['stapleport.test_invoices' => false]);
+            } elseif ($case === 'expired' || $case === 'late') {
+                if ($case === 'expired') {
+                    $wei = '0';
+                }
+                $payments->update(['expires_unix' => time() - 10]);
+            } elseif ($case === 'cancelled') {
+                app(OrderRepository::class)->cancel($row->order_id);
+                expectCollect($product->ordered_inventories()->sum('qty') == 0, 'Reservation still held after cancellation');
+            } elseif ($case === 'modified') {
+                $order->update(['grand_total' => '12.51']);
+            } elseif ($case === 'overpaid') {
+                $wei = bcadd($wei, '10000000000000000', 0);
+            }
+            config(['fixture.received' => $wei]);
+            if ($case === 'unavailable') {
+                expectCollect(Artisan::call('stapleport:reconcile') === 0 && $invoices->count() === 1, 'CLI failed');
+            }
+            $result = collectStatus($status);
+        }
+        $expected = match ($case) {
+            'real', 'paid', 'registered', 'unavailable' => 'paid',
+            'late' => 'review',
+            'disabled' => 'test_received',
+            'cancelled', 'modified', 'overpaid' => 'review',
+            default => $case,
+        };
+        expectCollect($result['state'] === $expected, "$case expected $expected, received ".$result['state']);
+        expectCollect(collectStatus($status)['state'] === $expected, "Replay changed $case");
+        if ($expected !== 'paid') {
+            $unpaid();
+            if ($case === 'test_received') {
+                expectCollect($product->ordered_inventories()->sum('qty') == 1, 'Test reservation released');
+                app(OrderRepository::class)->cancel($row->order_id);
+                expectCollect($product->ordered_inventories()->sum('qty') == 0, 'Cancellation did not release stock');
+            }
+            echo "$network $case $expected, no invoice or transaction\n";
 
             continue;
         }
-
-        expectCollect($result['status'] === 1 && $query !== '', 'Missing paid callback');
-        $notify = $endpoint.$query;
-        expectCollect(callCollect($notify.'&money=12.50')->getStatusCode() === 400, 'Accepted duplicate parameter');
-        expectCollect(callCollect(str_replace($row->amount, '12.51', $notify))->getStatusCode() === 400, 'Accepted wrong amount');
-        expectCollect(callCollect(str_replace('https:', 'http:', $notify))->getStatusCode() === 400, 'Accepted HTTP');
-        $order = DB::table('orders')->where('id', $row->order_id);
-        $order->update(['grand_total' => '12.51']);
-        expectCollect(callCollect($notify)->getStatusCode() === 400 && ! $invoices->exists(), 'Accepted modified order');
-        $order->update(['grand_total' => '12.50']);
-        expectCollect(callCollect($notify)->getContent() === 'success', 'Valid payment failed');
-        expectCollect(callCollect($notify)->getContent() === 'success', 'Replay failed');
-        expectCollect($invoices->count() === 1 && $transactions->count() === 1 && $transactions->value('transaction_id') === $row->trade
-            && $invoices->value('state') === 'paid' && (float) $invoices->value('grand_total') === 12.5, 'Wrong records');
+        expectCollect($invoices->count() === 1 && $transactions->count() === 1
+            && $payments->value('paid_at') !== null && $transactions->value('invoice_id') == $invoices->value('id')
+            && $invoices->value('state') === 'paid' && bccomp($invoices->value('grand_total'), $total, 4) === 0, 'Wrong records');
         expectCollect($order->value('status') === ($physical ? 'processing' : 'completed'), 'Unexpected order status');
-        echo "BSC simulated $currency 12.50 to USDT $row->amount, one paid invoice, one transaction after replay, order ".$order->value('status')."\n";
+        if ($real && getenv('SP_TEST_SWEEP')) {
+            $code = Artisan::call('stapleport:sweep', ['reference' => $reference]);
+            expectCollect($code === 0, 'Sweep preparation failed');
+            echo Artisan::output();
+        }
+        echo "$network $case $currency $total quoted $row->amount, one paid invoice and one transaction after replay\n";
     }
-    expectCollect($fxCalls === 2, 'Unexpected FX requests');
 } finally {
     DB::rollBack();
 }

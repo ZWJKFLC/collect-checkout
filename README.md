@@ -34,7 +34,11 @@ These packages include their own checkout. See [sandbox receipts and test bounda
 
 [Jeepay dev 3395690](https://github.com/ZWJKFLC/jeepay-stapleport) supports CNY, EUR and USD orders. This single-host source extension requires a Java rebuild and a local PHP checkout. [See the testnet receipt and verification limits](VERIFICATION.md#jeepay).
 
-### Shared checkout features
+### Bagisto direct checkout
+
+[Bagisto 2.5](bagisto/README.md) uses its own checkout and a trusted HTTPS RPC. It does not require EPay. Test invoices are opt-in for isolated stores only. [Handling canceled orders and late transfers](bagisto/README.md#canceled-orders-and-late-transfers).
+
+### Shared EPay checkout features
 
 Install the [interactive checkout add-on](checkout/README.md) on your EPay host for the buyer controls and EUR quote endpoint below. Each plugin has separate installation steps. These are experimental source releases. The community [Vendure proposal](https://github.com/vendurehq/community-plugins/pull/74) targets that workspace's dependency versions.
 

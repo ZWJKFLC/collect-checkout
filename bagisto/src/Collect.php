@@ -39,7 +39,7 @@ final class Collect extends Payment
 
         return config('stapleport.network') === 'bsc'
             ? $fx."Pay $amount USDT on BNB Smart Chain (BSC, 56). 1 USD = 1 USDT. Network fees apply. Refunds are manual."
-            : 'TEST ONLY. '.$fx."$amount test USDSP on Stapleport Testnet (78756). No fulfillment. Never send real funds.";
+            : 'TEST ONLY. '.$fx."$amount test USDSP on Stapleport Testnet (78756). Isolated test store only. Never send real funds.";
     }
 
     public function getRedirectUrl(): string
@@ -49,8 +49,38 @@ final class Collect extends Payment
         $gateway = app(Gateway::class);
         $quote = Quote::forCart($cart, $gateway);
 
-        $reference = Cache::lock('checkout.order.'.$cart->id, 30)->block(10, function () use ($cart, $gateway, $quote) {
-            return DB::transaction(function () use ($cart, $gateway, $quote) {
+        $reference = bin2hex(random_bytes(16));
+        $channel = bin2hex(random_bytes(16));
+        $sponsor = config('stapleport.sponsor') === true && class_exists(\phpseclib4\Crypt\Hash::class);
+        $path = $sponsor
+            ? '0x'.bin2hex((new \phpseclib4\Crypt\Hash('keccak256'))->hash($channel))
+            : '0x'.bin2hex(random_bytes(32));
+        $snap = $gateway->snapshot($path);
+        Gateway::check($snap['received'] === '0');
+        $opened = time();
+        $invoice = [
+            'reference' => $reference,
+            'network' => $gateway->network,
+            'treasury' => $gateway->treasury,
+            'hub' => $gateway->hub,
+            'token' => $gateway->token,
+            'address' => $snap['address'],
+            'block' => $snap['block'],
+            'hash' => $snap['hash'],
+            'path' => $path,
+            'baseline' => $snap['received'],
+            'opened_unix' => $opened,
+            'expires_unix' => $opened + 1800,
+            'test_invoices' => $gateway->network === 'sp-testnet' && config('stapleport.test_invoices') === true,
+            'state' => 'pending',
+            'pid' => 'direct',
+            'origin' => 'local',
+            'trade' => $channel,
+            'sponsor' => config('stapleport.sponsor') === true ? 'unavailable' : 'off',
+        ];
+
+        $reference = Cache::lock('checkout.order.'.$cart->id, 30)->block(10, function () use ($cart, $gateway, $quote, $invoice) {
+            return DB::transaction(function () use ($cart, $gateway, $quote, $invoice) {
                 $locked = $cart->newQuery()->whereKey($cart->id)->lockForUpdate()->firstOrFail();
                 $orders = app(OrderRepository::class);
                 abort_unless($locked->is_active
@@ -62,19 +92,15 @@ final class Collect extends Payment
                 $data['payment']['additional'] = null;
                 $data['payment']['method_title'] = $this->getTitle().' ('.strtoupper($gateway->asset).')';
                 $order = $orders->create($data);
-                $reference = bin2hex(random_bytes(16));
-                DB::table('stapleport_payments')->insert($quote + [
-                    'order_id' => $order->id,
-                    'reference' => $reference,
-                    'network' => $gateway->network,
-                    'pid' => $gateway->pid,
-                    'origin' => $gateway->origin,
-                ]);
+                DB::table('stapleport_payments')->insert($quote + $invoice + ['order_id' => $order->id]);
                 Cart::deActivateCart();
 
-                return $reference;
+                return $invoice['reference'];
             });
         });
+        if ($sponsor) {
+            Sponsor::register($gateway, $invoice, $quote['amount']);
+        }
         session()->put('stapleport.'.$reference, true);
 
         return route('stapleport.checkout', $reference);

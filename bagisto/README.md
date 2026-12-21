@@ -1,26 +1,23 @@
-# Stapleport Collect for Bagisto
+# Stapleport Collect for Bagisto 2.5.x
 
-[Try a standalone Stapleport Testnet payment](https://zwjkflc.github.io/collect-checkout/) · [Install the interactive checkout and EUR endpoint](../checkout/README.md)
+Independent extension for standard one-page checkout. Bagisto creates the order, renders checkout, checks finalized chain data and issues invoices. The store needs a trusted HTTPS JSON-RPC endpoint. No hosted checkout, SP account, API key, private key, external SDK, Node runtime or webhook is required. Sponsorship is optional and off by default.
 
-An unofficial Bagisto 2.5 payment extension from the Stapleport side. Bagisto and Webkul do not maintain or endorse it. Customers pay a quoted amount of **USDT on BNB Smart Chain (BSC, chain 56)** through a merchant-operated [Stapleport Collect](https://collect.stapleport.com/) gateway. The extension never asks for wallet keys.
+## Five-minute review setup
 
-**Wallet safety** — Coinbase Wallet has previously displayed a risk warning for Stapleport. If any wallet or browser shows a warning, stop and investigate before proceeding. Never bypass a warning. Check the network, token, destination, amount and expiry before paying. Network fees and treasury settlement costs are separate. Refunds require manual reconciliation and payment.
+Use a disposable HTTPS store with fake products. Disconnect shipping, email, webhooks and digital delivery. Test invoicing triggers normal Bagisto events and can release goods. Never enable test payments in a real store.
 
-## Compatibility and pricing
+1. Extract the Collect directory into packages/Stapleport/Collect in the Bagisto root. Check that packages/Stapleport/Collect/composer.json exists. Bagisto 2.5 includes a Composer path repository for packages/*/*. Use PHP 8.4+ with BCMath, OpenSSL, HTTPS streams (allow_url_fopen), Laravel 13 package discovery, transactional storage, a session and a shared cache with atomic locks.
+2. Configure the store .env as below. Replace the placeholder with a separate test wallet's public receiving address, lowercase 0x plus 40 hex characters. Keep all keys in your own wallet. Set APP_URL to your HTTPS store and configure proxy trust correctly.
 
-Tested with [Bagisto 2.5 at 629b1ca](https://github.com/bagisto/bagisto/tree/629b1cac60d447dd8504e732e94165add19c8aa6), Laravel 13, PHP 8.5, MariaDB and the standard one-page basket checkout. Requires PHP 8.4+ with BCMath, Laravel package discovery, a session and shared cache with atomic locks, and a transactional database. Check your own dependencies with `composer audit` before deployment. The tests below use simulated chain results.
+```dotenv
+STAPLEPORT_ENABLED=true
+STAPLEPORT_NETWORK=sp-testnet
+STAPLEPORT_TREASURY=REPLACE_WITH_LOWERCASE_TEST_ADDRESS
+STAPLEPORT_TEST_INVOICES=true
+STAPLEPORT_SPONSOR=false
+```
 
-- The cart, channel and base currency codes must each be USD or EUR. Positive order and base totals must be exact to the cent. USD orders use 1 USD = 1 USDT.
-- EUR orders require an additional HTTPS `GET /fx/eur` on the gateway origin. The stock [Collect EPay 0.1.0 archive](https://collect.stapleport.com/downloads/stapleport-collect-epay-0.1.0.zip) handles checkout and order queries. Serve the FX endpoint separately on that origin for EUR support.
-- An example response is `{"currency":"EUR","usd":"1.1723","date":"2026-12-18"}`. The positive decimal string gives USD per EUR. Its date must fall within today or the preceding four UTC calendar days. With that rate EUR 12.50 becomes 14.66 USDT, rounding up to the next cent. A valid quote can be reused for five minutes in the same cart session. On a failed or invalid lookup the method is unavailable. Check the final amount on the payment page.
-- An order locks its original and base amounts, currencies, rate, reference date and token amount. Retries and callbacks use this snapshot. Bagisto invoices retain their order currency and transaction amounts use Bagisto's base currency.
-
-## Install in a test store
-
-**Use a separate store with its own inventory.** Test payments cannot settle a live invoice, but creating a pending order still reserves stock. For a physical SKU with ten units, one test checkout can leave nine available. Check for any real payment before canceling an unpaid order in Bagisto. Cancellation releases the reservation. A late payment after cancellation needs manual reconciliation. [Inventory and replay checks](https://github.com/ZWJKFLC/collect-checkout/blob/main/VERIFICATION.md#bagisto-inventory-and-replay)
-
-1. Run a separate self-hosted EPay gateway following its bundled instructions. Isolate the test store, gateway database, treasury, merchant ID and secret from production. Disable external fulfillment and customer notifications. Use HTTPS on both public origins.
-2. Copy the extension folder to `packages/Stapleport/Collect` under the Bagisto root so it contains this README and `composer.json`. Bagisto 2.5 includes a Composer path repository for `packages/*/*`. With that entry in place, run these commands in the Bagisto root.
+3. Run from the Bagisto root.
 
 ```sh
 composer require 'stapleport/bagisto-collect:@dev'
@@ -30,49 +27,44 @@ php artisan migrate
 php artisan route:list --path=stapleport
 ```
 
-3. Configure the store's environment. The empty secret below keeps checkout unavailable. Inject the same dedicated random 32–128 printable ASCII character secret as the gateway's `EPAY_KEY` through your secret manager. Keep it out of source control and logs.
+4. Make a small USD basket, for example USD 1.25 including shipping and tax. Choose Stapleport Collect and place the order. Record the reference. Use **Get free test USDSP** on the payment screen or the [test faucet](https://faucet.stapleport.com/app/). Request native USDSP for your buyer wallet. Leave some for gas. The faucet is an external convenience with limits. A prefunded wallet works without it.
+5. Connect a browser wallet, check chain 78756, then pay once. Alternatively, transfer exactly the displayed amount to the order address. The QR contains only the address. The page checks automatically. If a wallet shows a warning, stop. Coinbase Wallet has previously shown a risk warning for Stapleport. Never enter a seed phrase or secret key.
+6. Check Sales → Orders for one paid invoice and one transaction. Repeat the status check to confirm idempotency. Physical orders normally move to processing and virtual orders may complete. With STAPLEPORT_TEST_INVOICES=false (default), test payments end at test_received and create no invoice. The flag must be true both when opening and when confirming an order for test invoicing.
 
-```dotenv
-APP_URL=https://store.example.org
-APP_DEBUG=false
-STAPLEPORT_ENABLED=true
-STAPLEPORT_NETWORK=sp-testnet
-STAPLEPORT_ORIGIN=https://pay.example.org
-STAPLEPORT_PID=1234
-STAPLEPORT_KEY=
-```
+## Canceled orders and late transfers
 
-4. Match `EPAY_ORIGIN`, `EPAY_NETWORK` and `EPAY_PID` to the corresponding store values. Use canonical HTTPS origins without port, path or trailing slash. Set the gateway endpoints to the exact public URLs shown below with your store domain.
+Pending orders reserve stock even in a test store. Before canceling an abandoned order, check the finalized payment and the order status. Canceling releases its inventory. A checkout timeout alone does not cancel a Bagisto order.
 
-```dotenv
-EPAY_NOTIFY_URL=https://store.example.org/stapleport/notify
-EPAY_RETURN_URL=https://store.example.org/stapleport/return
-```
+If funds arrive after cancellation, stop fulfillment and run the single-reference check below. Compare the chain, amount, invoice history and unswept balance. Bagisto cannot reopen a canceled order. Arrange a verified manual refund, or, if the buyer still wants the goods, check stock and use **Sales → Orders → Create Order**. Record the existing payment against the new order only once and cross-reference both orders. Do not ask the buyer to pay again. A sweep transfers funds to the treasury and does not refund the buyer.
 
-5. Refresh configuration with `php artisan config:cache` and reload long-running workers. Secure the origin behind your ingress, reject direct HTTP, strip client-supplied forwarding headers and set trusted forwarding headers yourself. Keep TLS certificate verification enabled. Avoid caching these routes or logging callback query strings, checkout URLs and request bodies.
+See the [Bagisto maintainer's guidance](https://github.com/bagisto/bagisto/discussions/11689#discussioncomment-20588656) and [earlier inventory checks](../VERIFICATION.md#bagisto-inventory-and-replay).
 
-## Checkout and operations
+## Reconciliation and gas
 
-- **Test mode** uses test USDSP on Stapleport Testnet (78756). Never send real assets. Place a test basket order, check the quoted amount and follow the redirect. A test payment can reach gateway state `test_paid` with status 0. The extension rejects all test notifications and never invoices or fulfills test orders.
-- **Stock** is reserved by Bagisto for stock-managed products as soon as it creates the pending order, before the gateway redirect. This includes test and abandoned checkouts. Native pending-order events can trigger emails or third-party automations. Never ship based on order creation. Reconcile test, expired, failed and late payments against the gateway. Cancel unpaid pending orders through Bagisto when safe to release their reservations. The extension does not automatically cancel orders or release inventory.
-- **Retries** use the same session-bound checkout URL and merchant reference. If a redirect fails, retry that page in the original session. Check both systems before placing another order or manually changing an order. The gateway receives a random order reference, a generic name, amount, client IP and fixed URLs.
-- **Live mode** requires separate production configuration with both network settings set to `bsc`. The return page only displays information. Only a valid HTTPS EPay callback followed by a signed server-side order query can trigger payment. The extension checks both order IDs, merchant, asset, network, exact amount, paid state and stored Bagisto totals. It locks payment and order records before creating a paid invoice and transaction. Replays are acknowledged without creating duplicates. A paid physical order still needs shipment. Payment confirmation concerns the invoice address. Verify treasury settlement separately.
-- **Reconciliation** uses `stapleport_payments.order_id`, `reference` (EPay `out_trade_no`) and `trade` (EPay `trade_no`). A missing `paid_at` means the extension has not confirmed payment. Investigate unacknowledged notifications, canceled orders and mismatches before acting. To stop new checkouts set `STAPLEPORT_ENABLED=false` and refresh configuration. Keep routes, merchant settings and the secret available for outstanding notifications. Drain pending payments before changing gateway identity.
-
-## Local verification
-
-Run the offline protocol and pricing checks from this package.
+Run the first command every minute from the store root with overlap prevention, even when the buyer closes the page. Monitor failures and size the batch to clear the queue within 30 minutes. Replace REFERENCE with the 32-character checkout reference. The second command checks one order and prints cumulative receipts and the current unswept balance in base units (10^18 per coin).
 
 ```sh
-php tests/protocol.php
+php artisan stapleport:reconcile --limit=25
+php artisan stapleport:reconcile REFERENCE
+php artisan stapleport:sweep REFERENCE
 ```
 
-For the integration test use a **disposable**, migrated and seeded Bagisto 2.5 installation with development dependencies, this extension installed, PHP cURL, Node.js 24+, `APP_ENV=testing`, `APP_URL=https://store.example.org` and a database name ending in `_test`. Use a default USD channel with an active inventory source. Run from the Bagisto root, passing the extracted directory containing EPay's `gateway.js`.
+Payment confirmation and sweeping are separate. The buyer pays gas for their transfer. The last command generates a private HTML file for an order with a finalized positive balance. It sends nothing. Copy it securely to a trusted signing device. Inspect it, open with a wallet extension that supports local files or serve just this file on localhost. Check network, contract, treasury, expected net amount, protocol fees and gas before signing. The merchant or a trusted third party can pay sweep gas. The order address needs no gas top-up. Use native USDSP on testnet or BNB on BSC. The contract does not reimburse gas. Recheck after finalization. Never publish these files or accept an unverified signing page.
 
-```sh
-node packages/Stapleport/Collect/tests/gateway.mjs /absolute/path/to/Stapleport_EPay
-```
+Optional STAPLEPORT_SPONSOR=true uses phpseclib/phpseclib 4 to register a channel before payment at https://api.stapleport.com/v1/orders. This shares the chain, treasury, token, random channel and expected amount. A missing library or failed registration leaves manual sweeping available. Registered means registration succeeded. Executor eligibility, fees, liquidity and gas availability determine execution. Check the unswept balance. Leave this off for fully independent operation.
 
-The test uses the real gateway with in-memory SQLite, simulated Collect and FX responses and a loopback transport on ports 17351–17353. It exercises Bagisto's payment registry, order creation, inventory reservation and cancellation, redirect retry, callback and return routes, invoice creation, replay protection and testnet isolation. It rolls back its database transaction. It does not verify live TLS, browser checkout, chain settlement or production integrations.
+## Operation and limits
 
-Need help with setup or a test payment? Use `/ask` in [Collect support on Discord](https://discord.gg/R2mCNM9GgT). Keep keys, checkout links and customer details private.
+- Trusted RPC defaults are https://rpc-test.stapleport.com on Stapleport Testnet (78756, native USDSP, hub 0xc8e7104416d30bd58782d373ec59b4d4066fc8f1) and https://bsc-dataseed.bnbchain.org on BSC (56, USDT 0x55d398326f99059ff775485246999027b3197955, hub 0x16c171e909c29d86267150f004bdd26a6b0d2743). Override STAPLEPORT_RPC with a trusted HTTPS endpoint supporting batches, finalized blocks, historical headers, code and calls. The wallet uses its own network provider. A dishonest RPC can misreport payments.
+- BSC uses STAPLEPORT_NETWORK=bsc and STAPLEPORT_TEST_INVOICES=false. Verify treasury ownership and deployment independently. Use a separate store and database. BSC uses real money. No mainnet funds are needed for review.
+- One USD maps to one payment unit. For EUR set STAPLEPORT_EUR_RATE in USD per EUR and STAPLEPORT_EUR_DATE in YYYY-MM-DD format, today UTC or up to four days earlier. Maintain and verify rates locally. Quotes round up to cents. Other currencies or fractional-cent cart totals are unsupported. Clear config cache after changes.
+- Only an exact finalized total verified within 30 minutes can trigger invoicing. Partial payments remain pending. Overpayments, changed orders and receipts first verified after the deadline need manual review. An empty expired order stops polling. Inspect late transfers with the single-reference command. Check chain records and order status before manual action. Refunds and cancellation are manual. Cancel abandoned orders in Bagisto to release reserved inventory.
+- Back up stapleport_payments including paths and treasury before changes. Keep network and treasury unchanged until all orders are reconciled and swept. For older EPay installations finish all outstanding payments on the old version first. Old callbacks are absent here. Do not roll back payment tables or discard records.
+
+## Verification
+
+Tested on Bagisto 2.5 at 629b1ca, Laravel 13, PHP 8.5 and MariaDB. Run composer audit on the host before deployment. Run php tests/protocol.php from this folder for simulated RPC checks or append --live for read-only probes. php tests/sweep.php uses Node only for development tests. From a seeded disposable Bagisto root with development factories, APP_ENV=testing, APP_URL=https://store.example.org and a database ending in _test, run php packages/Stapleport/Collect/tests/bagisto.php. It rolls back its test records.
+
+On SP Testnet we verified a [1.25 USDSP payment](https://blockscan-test.stapleport.com/tx/0x59fe65243c7bdc8bcba67da271e628ab548e362ac519bdcfe58f88ee006eed81) and a [third-party sweep](https://blockscan-test.stapleport.com/tx/0x9a3ecabdfb8958195df40649767b8dd530b5bb167bd4d295321e799c368499ed). The treasury received 1.25 USDSP. BSC transfers and automatic sponsorship were simulated. Live BSC checks were read-only.
+
+For setup help use `/ask` in [Collect support on Discord](https://discord.gg/R2mCNM9GgT). Keep keys, checkout links and customer details private.

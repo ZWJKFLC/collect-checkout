@@ -3,7 +3,10 @@
 return [
     'enabled' => env('STAPLEPORT_ENABLED', false),
     'network' => env('STAPLEPORT_NETWORK', 'sp-testnet'),
-    'origin' => env('STAPLEPORT_ORIGIN', ''),
-    'pid' => env('STAPLEPORT_PID', ''),
-    'key' => env('STAPLEPORT_KEY', ''),
+    'treasury' => env('STAPLEPORT_TREASURY', ''),
+    'rpc' => env('STAPLEPORT_RPC', ''),
+    'test_invoices' => env('STAPLEPORT_TEST_INVOICES', false),
+    'sponsor' => env('STAPLEPORT_SPONSOR', false),
+    'eur_rate' => env('STAPLEPORT_EUR_RATE', ''),
+    'eur_date' => env('STAPLEPORT_EUR_DATE', ''),
 ];

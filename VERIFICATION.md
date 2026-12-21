@@ -1,5 +1,7 @@
 # Stapleport Testnet payment checks
 
+See [direct Bagisto verification](bagisto/README.md#verification) for the independent RPC version. The Bagisto EPay results below cover the earlier adapter.
+
 On 2026-12-19 we exercised order creation through adapter probes and isolated EPay 0.1.0 instances, then sent free native USDSP on chain 78756. These are protocol checks. They do not cover an end-to-end purchase in every storefront. Each row below reached Collect `test_paid`, EPay status 0, and zero notification attempts. No mainnet transfers were made.
 
 | Integration | Test route | USDSP | Transaction |

@@ -4,7 +4,6 @@ namespace Stapleport\Bagisto;
 
 use DateTimeImmutable;
 use DateTimeZone;
-use Illuminate\Support\Facades\Http;
 
 final class Quote
 {
@@ -44,23 +43,9 @@ final class Quote
             return $totals + ['amount' => $totals['order_amount'], 'rate' => '1', 'rate_date' => null];
         }
 
-        $key = 'stapleport.fx';
-        $cached = session()->get($key);
-        $source = [$gateway->origin, $gateway->network, $cart->id];
-        $refresh = ($cached['source'] ?? null) !== $source || $cached['expires'] <= time();
-        if ($refresh) {
-            $response = Http::withoutRedirecting()->connectTimeout(2)->timeout(4)->get($gateway->origin.'/fx/eur');
-            Gateway::check($response->ok());
-            $fx = $response->json();
-        } else {
-            $fx = $cached['fx'];
-        }
-        $quote = self::convert($totals['order_amount'], $fx, new DateTimeImmutable('today', new DateTimeZone('UTC')));
-        if ($refresh) {
-            session()->put($key, ['source' => $source, 'expires' => time() + 300, 'fx' => $fx]);
-        }
+        $fx = ['currency' => 'EUR', 'usd' => config('stapleport.eur_rate'), 'date' => config('stapleport.eur_date')];
 
-        return $totals + $quote;
+        return $totals + self::convert($totals['order_amount'], $fx, new DateTimeImmutable('today', new DateTimeZone('UTC')));
     }
 
     public static function convert(string $amount, array $fx, DateTimeImmutable $today): array
