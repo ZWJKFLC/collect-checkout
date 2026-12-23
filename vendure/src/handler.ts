@@ -1,13 +1,16 @@
 import { LanguageCode, PaymentMethodHandler, UserInputError } from '@vendure/core'
 import { ensure, Gateway } from './gateway'
 
+import type { Order, RequestContext } from '@vendure/core'
 import type { Price } from './pricing'
 
 export const methodCode = 'stapleport-collect'
 export const verified = new WeakSet<object>()
 export const approved = new WeakMap<object, string>()
 
-export function makeHandler(client: Gateway, bind: (code: string, currency: string, cents: number) => Promise<Price>) {
+export function makeHandler(client: Gateway,
+    bind: (code: string, currency: string, cents: number, attempt: number) => Promise<Price & { recovered?: string }>,
+    rollover?: (ctx: RequestContext, order: Order) => Promise<number>) {
     return new PaymentMethodHandler({
         code: methodCode,
         description: [{ languageCode: LanguageCode.en, value: client.network === 'bsc'
@@ -17,17 +20,27 @@ export function makeHandler(client: Gateway, bind: (code: string, currency: stri
         async createPayment(ctx, order, amount, _args, _metadata, method) {
             try {
                 ensure(method.code === methodCode && ['USD', 'EUR'].includes(order.currencyCode) &&
-                    order.state === 'ArrangingPayment' && amount === order.totalWithTax &&
-                    !order.payments.some(p => p.method === methodCode || !['Error', 'Cancelled', 'Declined'].includes(p.state)))
-                const price = await bind(order.code, order.currencyCode, amount)
-                const terms = client.terms(order.code, price.usdCents)
-                const { url, trade } = await client.create(terms, ctx.req?.ip ?? '')
+                    order.state === 'ArrangingPayment' &&
+                    order.payments.every(p => p.method === methodCode || ['Error', 'Cancelled', 'Declined'].includes(p.state)))
+                let attempt = 0
+                if (order.payments.some(p => p.method === methodCode)) {
+                    ensure(rollover && _metadata?.retryExpired === true)
+                    const pending = order.payments.filter(p => p.method === methodCode && p.state === 'CollectPending')
+                    ensure(pending.length === 0 ? amount === order.totalWithTax :
+                        pending.length === 1 && pending[0].amount === order.totalWithTax && amount === 0)
+                    attempt = await rollover(ctx, order)
+                    amount = order.totalWithTax
+                }
+                ensure(amount === order.totalWithTax)
+                const { recovered, ...price } = await bind(order.code, order.currencyCode, amount, attempt)
+                const terms = client.terms(order.code, price.usdCents, attempt)
+                const { url, trade } = await client.create(terms, ctx.req?.ip ?? '', recovered)
                 return {
                     state: 'CollectPending' as const,
                     amount,
                     transactionId: trade,
                     metadata: {
-                        terms, price, origin: client.origin, channelId: ctx.channelId,
+                        terms, price, attempt, origin: client.origin, channelId: ctx.channelId,
                         public: { url, price, amount: terms.money, network: client.network, currency: client.currency }
                     }
                 }

@@ -74,10 +74,11 @@ export class CollectController {
         ensure(match && !extra)
         const channel = match.order.channels.find(c => String(c.id) === String(match.metadata.channelId))
         ensure(channel)
+        const attempt = match.metadata.attempt ?? 0
         const price = await quote(this.connection, this.client, match.order.code,
-            match.order.currencyCode, match.amount, true)
+            match.order.currencyCode, match.amount, true, attempt)
         ensure(samePrice(price, match.metadata.price))
-        const terms = this.client.terms(match.order.code, price.usdCents)
+        const terms = this.client.terms(match.order.code, price.usdCents, attempt)
         ensure(Object.entries(terms).every(([k, v]) =>
             (checkout && k === 'name' || fields[k] === v) && match.metadata.terms?.[k] === v))
         ensure(match.metadata.origin === this.client.origin)
@@ -91,7 +92,7 @@ export class CollectController {
             const payments = await this.orders.getOrderPayments(tx, order.id)
             const payment = payments.find(p => p.id === match.id)
             ensure(payment && payment.method === methodCode &&
-                payment.transactionId === fields.trade_no && payment.amount === match.amount && samePrice(price, payment.metadata.price) &&
+                (payment.metadata.attempt ?? 0) === attempt && payment.transactionId === fields.trade_no && payment.amount === match.amount && samePrice(price, payment.metadata.price) &&
                 String(payment.metadata.channelId) === String(channel.id) && payment.metadata.origin === this.client.origin &&
                 Object.entries(terms).every(([k, v]) => payment.metadata.terms?.[k] === v) &&
                 order.code === match.order.code)

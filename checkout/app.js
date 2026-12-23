@@ -1,6 +1,5 @@
 import QRCode from 'qrcode'
-import {getAddress} from 'ethers'
-import {assert,automatic,cents,claim,createDemo,explorer,isTest,recent,request,send,validate,validHash,verifyDemo} from './network.js'
+import {assert,automatic,cents,claim,connect,createDemo,explorer,isTest,recent,request,send,validate,validHash,verifyDemo} from './network.js'
 
 const $ = id => document.getElementById(id)
 const show = (id,visible=true) => { $(id).hidden = !visible }
@@ -12,6 +11,7 @@ let qr='',legacy=false,observed=false,chainId=0,freshUntil=0
 let ownAttempt
 const statusPath = location.pathname.replace('/pay/','/status/')
 const lock = ()=>'collect:sent:'+a.id
+const coordinated = typeof navigator.locks?.request==='function'
 function link(el,hash) {
   if (!validHash(hash)) return
   $(el).href=explorer(a)+'/tx/'+hash
@@ -59,10 +59,11 @@ function draw() {
     $('qr').removeAttribute('src')
     $('scan').removeAttribute('href')
   }
-  show('auto',active && test && Number(a.amount)<100)
+  show('auto',coordinated && active && test && Number(a.amount)<100)
   put('auto',t('Pay with free coins · no wallet','免钱包支付测试币'))
   put('connect',account?account.slice(0,6)+'…'+account.slice(-4):t('Connect wallet','连接钱包'))
-  show('send',Boolean(account))
+  show('connect',coordinated)
+  show('send',coordinated && Boolean(account))
   put('send',t('Switch & pay','切换网络并付款'))
   show('faucet',test)
   put('faucetLabel',t('Get free coins for a wallet','输入钱包地址领取测试币'))
@@ -82,7 +83,7 @@ function draw() {
   put('detail',test?t('No fulfillment. Test coins have no monetary value.','未触发发货，测试币没有实际价值。'):paid?t('The shop verifies settlement separately.','商户将独立核验到账结果。'):t('Contact the shop before taking any further action.','请先联系商户核对。'))
   show('again',DEMO)
   put('again',t('Try another order','再体验一次'))
-  put('message',issue)
+  put('message',issue || (active && !coordinated ? t('Browser wallet payments require Web Locks. Keep only one payment page open.','当前浏览器不支持跨页支付保护，请只保留一个付款页面。') : ''))
   for (const b of document.querySelectorAll('button:not(#language)')) b.disabled=busy || state==='loading'
   remaining()
 }
@@ -160,12 +161,18 @@ async function payable() {
   await refresh()
   assert(state==='pending' && Date.now()+15000<a.expiresAt && !submitted && !localStorage.getItem(lock()))
 }
-async function protect() {
-  await payable()
-  ownAttempt='waiting:'+crypto.randomUUID()
-  localStorage.setItem(lock(),ownAttempt)
+function reserve() {
+  assert(!document.hidden && state==='pending' && Date.now()<freshUntil && Date.now()+15000<a.expiresAt &&
+    !submitted && !localStorage.getItem(lock()))
+  const pending='waiting:'+crypto.randomUUID()
+  localStorage.setItem(lock(),pending)
+  ownAttempt=pending
   submitted=true
-  draw()
+}
+function receipt(hash) {
+  if (localStorage.getItem(lock())!==ownAttempt) return
+  localStorage.setItem(lock(),hash)
+  link('receipt',hash)
 }
 function action(id,fn) {
   $(id).onclick=async()=>{
@@ -179,9 +186,18 @@ function action(id,fn) {
       issue=''
     }
     catch(e) {
-      if (e?.code===4001 && !e.transactionHash && !e.hash && !e.data && id==='send' && ownAttempt && localStorage.getItem(lock())===ownAttempt) {
-        localStorage.removeItem(lock())
-        submitted=false
+      if (id==='send' || id==='auto') {
+        if (id==='send') account=undefined
+        try {
+          const hash=[e?.transactionHash,e?.hash,e?.data?.transactionHash,e?.receipt?.transactionHash].find(validHash)
+          if (ownAttempt && hash) receipt(hash)
+          else if (id==='send' && ownAttempt && e?.code===4001 && !e.transactionHash && !e.hash && !e.data &&
+            !e.receipt && !e.cause && !/0x[\da-f]{64}/i.test(e.message || '') && localStorage.getItem(lock())===ownAttempt) {
+            localStorage.removeItem(lock())
+            submitted=false
+          }
+        } catch { submitted=true }
+        if (!submitted && a && state==='pending') await refresh()
       }
       issue=submitted?t('Check the transaction before retrying.','请先核对交易，勿重复支付。'):
         id==='connect'?t('Open in an EVM wallet browser and approve connection.','请使用支持 EVM 的钱包浏览器并授权连接。'):
@@ -200,7 +216,11 @@ action('start',async()=>{
   state='pending'
 })
 action('connect',async()=>{
-  account=getAddress((await window.ethereum.request({method:'eth_requestAccounts'}))[0])
+  account=undefined
+  const wallet=window.ethereum
+  const from=await connect(a,wallet)
+  assert(wallet===window.ethereum)
+  account=from
   $('target').value=account
 })
 action('claim',async()=>link('funded',await claim(a,$('target').value.trim())))
@@ -212,14 +232,18 @@ action('copy',async()=>{
 })
 for (const name of ['auto','send']) action(name,async()=>{
   if (DEMO) assert(isTest(a))
-  const submit=async()=>{
+  const submit=async granted=>{
+    assert(granted)
     await payable()
-    const tx=await (name==='auto'?automatic(a,protect):send(a,window.ethereum,account,protect))
-    localStorage.setItem(lock(),tx)
-    link('receipt',tx)
+    const wallet=window.ethereum
+    const tx=await (name==='auto'?automatic(a,payable,reserve):send(a,wallet,account,payable,()=>{
+      assert(wallet===window.ethereum)
+      reserve()
+    }))
+    receipt(tx)
   }
-  if (navigator.locks) await navigator.locks.request(lock(),submit)
-  else await submit()
+  assert(coordinated)
+  await navigator.locks.request(lock(),{ifAvailable:true},submit)
 })
 async function init(){
   draw()

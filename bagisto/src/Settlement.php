@@ -73,21 +73,37 @@ final class Settlement
             ->where('state', 'pending')->where('received', '0')->update(['state' => 'confirming']);
     }
 
+    public function inspect(string $reference): array
+    {
+        $saved = $this->payment($reference);
+        $snapshot = $this->observe($saved);
+        Gateway::check(bccomp($snapshot['received'], $saved->received, 0) >= 0);
+
+        return [$this->payment($reference), $snapshot];
+    }
+
+    private function observe(object $saved): array
+    {
+        try {
+            $snap = $this->gateway->snapshot($saved->path, $saved);
+        } catch (UnverifiedReceipt $error) {
+            $this->hold($saved->reference);
+            throw $error;
+        }
+        if ($snap['received'] !== '0') {
+            $this->hold($saved->reference);
+        }
+
+        return $snap;
+    }
+
     public function refresh(string $reference): object
     {
         $saved = $this->payment($reference);
         if (! in_array($saved->state, ['pending', 'confirming'], true)) {
             return $saved;
         }
-        try {
-            $snap = $this->gateway->snapshot($saved->path, $saved);
-        } catch (UnverifiedReceipt $error) {
-            $this->hold($reference);
-            throw $error;
-        }
-        if ($snap['received'] !== '0') {
-            $this->hold($reference);
-        }
+        $snap = $this->observe($saved);
 
         return DB::transaction(function () use ($reference, $saved, $snap) {
             $row = $this->payment($reference, true);

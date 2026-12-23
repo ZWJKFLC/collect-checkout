@@ -205,4 +205,58 @@ test('Vendure EUR checkout, validation, settlement and replay', async t => {
     assert.equal(await (await send()).text(), 'success')
     assert.equal(settlements, 1)
     assert.equal(fxCalls, 1)
+    await expiredRetry(context, connection, repository, orders)
 })
+
+async function expiredRetry(context, connection, repository, orders) {
+    const { id } = await orders.create(context)
+    await repository.update(id, { state: 'ArrangingPayment', currencyCode: 'EUR', subTotalWithTax: 1205, subTotal: 1205 })
+    const add = retryExpired => connection.withTransaction(context, tx =>
+        orders.addPaymentToOrder(tx, id, { method: 'stapleport-collect', metadata: { retryExpired } }))
+    const attempts = new Map()
+    let oldStatus = {}
+    let rate = '1.1723'
+    global.fetch = async (endpoint, init) => {
+        if (endpoint === origin + '/fx/eur') {
+            return Response.json({ currency: 'EUR', usd: rate, date: new Date().toISOString().slice(0, 10) })
+        }
+        const fields = Object.fromEntries(init.body)
+        assert.equal(fields.sign, sign(fields))
+        if (endpoint === origin + '/mapi.php') {
+            const trade_no = (attempts.size + 1).toString().repeat(32)
+            attempts.set(fields.out_trade_no, { ...fields, trade_no, pid: Number(fields.pid),
+                currency: 'USDT', network: 'bsc', param: '', status: 0, collect_status: 'pending' })
+            return Response.json({ code: 1, trade_no, payurl: origin + '/pay/' + trade_no })
+        }
+        assert.equal(endpoint, origin + '/api.php')
+        const invoice = attempts.get(fields.out_trade_no)
+        assert.equal(fields.trade_no, invoice.trade_no)
+        return Response.json({ code: 1, ...invoice, ...(invoice.trade_no === '1'.repeat(32) ? oldStatus : {}) })
+    }
+    await add(false)
+    const payments = () => orders.getOrderPayments(context, id)
+    assert.equal((await payments())[0].metadata.terms.money, '14.13')
+    for (oldStatus of [{}, { collect_status: 'confirming' }, { collect_status: 'expired' },
+        { collect_status: 'paid', status: 1, collect_retryable: true },
+        { collect_status: 'expired', collect_retryable: 'true' },
+        { collect_status: 'expired', collect_retryable: true, money: '0.01' }]) {
+        await assert.rejects(add(true))
+        assert.equal((await payments())[0].state, 'CollectPending')
+        assert.equal(attempts.size, 1)
+    }
+    oldStatus = { collect_status: 'expired', collect_retryable: true }
+    rate = '1.2'
+    await assert.rejects(add(false))
+    await add(true)
+    const all = await payments()
+    assert.equal(all.length, 2)
+    const old = all.find(p => p.state === 'Cancelled')
+    const active = all.find(p => p.state === 'CollectPending')
+    assert.equal(old.metadata.terms.money, '14.13')
+    assert.equal(active.metadata.terms.money, '14.46')
+    assert.notEqual(old.metadata.terms.out_trade_no, active.metadata.terms.out_trade_no)
+    assert.equal(attempts.size, 2)
+    await assert.rejects(add(true))
+    assert.equal((await payments()).length, 2)
+    assert.equal((await repository.findOneByOrFail({ id })).state, 'ArrangingPayment')
+}

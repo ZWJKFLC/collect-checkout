@@ -80,6 +80,11 @@ test('EUR quotes round up and persist unchanged across retries and rate changes'
     const today = new Date().toISOString().slice(0, 10)
     let data
     t.mock.method(global, 'fetch', async (endpoint, init) => {
+        if (endpoint === env.EPAY_ORIGIN + '/api.php') {
+            const fields = Object.fromEntries(init.body)
+            return Response.json({ code: -1, pid: 101, out_trade_no: fields.out_trade_no,
+                collect_status: 'not_found' }, { status: 400 })
+        }
         calls++
         assert.equal(endpoint, env.EPAY_ORIGIN + '/fx/eur')
         assert.ok(init.signal instanceof AbortSignal)
@@ -106,4 +111,64 @@ test('EUR quotes round up and persist unchanged across retries and rate changes'
     assert.equal((await load('EUR2')).usdCents, 200)
     assert.equal(price('EUR', 1, '1.000000000001', today).usdCents, 2)
     assert.equal(price('EUR', 10000, '1.1723', today).usdCents, 11723)
+})
+
+test('a stored EUR quote is repriced only after explicit signed lookup confirms absence', async t => {
+    const { DataSource } = require('typeorm')
+    const { quote, CollectQuote } = require('../dist/pricing')
+    const rawConnection = await new DataSource({ type: 'sqljs', entities: [CollectQuote], synchronize: true }).initialize()
+    t.after(() => rawConnection.destroy())
+    const code = 'STALE'
+    const load = (existingOnly = false, merchant = client) =>
+        quote({ rawConnection }, merchant, code, 'EUR', 1250, existingOnly)
+    const date = new Date(Date.now() - 8 * 86400000).toISOString().slice(0, 10)
+    const today = new Date().toISOString().slice(0, 10)
+    const reference = client.terms(code, 1250).out_trade_no
+    const saved = price('EUR', 1250, '1.1723', date)
+    await rawConnection.getRepository(CollectQuote).save({ reference, price: saved })
+    const issued = { ...client.terms(code, 1466), code: 1, pid: 101, trade_no: trade, currency: 'USDSP',
+        network: 'sp-testnet', param: '', status: 0, collect_status: 'pending' }
+    const absent = { code: -1, collect_status: 'not_found', out_trade_no: reference, pid: 101 }
+    let data
+    let calls = 0
+    let status
+    let rateDay = today
+    t.mock.method(global, 'fetch', async (endpoint, init) => {
+        calls++
+        if (endpoint === env.EPAY_ORIGIN + '/api.php') {
+            const fields = Object.fromEntries(init.body)
+            assert.equal(fields.trade_no, undefined)
+            assert.equal(fields.out_trade_no, reference)
+            assert.ok(fields.sign)
+            return Response.json(data, { status })
+        }
+        assert.equal(endpoint, env.EPAY_ORIGIN + '/fx/eur')
+        return Response.json({ currency: 'EUR', usd: '1.2', date: rateDay })
+    })
+    assert.deepEqual(await load(true), saved)
+    assert.equal(calls, 0)
+    for ([status, data] of [[400, { code: -1 }], [400, { ...absent, pid: 102 }],
+        [503, absent], [200, absent], [400, { ...absent, out_trade_no: 'other' }],
+        [400, { ...absent, collect_status: 'creating' }], [200, { ...issued, money: '12.50' }],
+        [200, { ...issued, collect_status: 'confirming' }], [200, { ...issued, collect_status: 'review' }]]) {
+        const before = calls
+        await assert.rejects(load())
+        assert.equal(calls, before + 1)
+        assert.deepEqual(await load(true), saved)
+    }
+    data = issued
+    status = 200
+    assert.deepEqual(await load(), { ...saved, recovered: trade })
+    assert.deepEqual(await load(true), saved)
+    data = absent
+    status = 400
+    rateDay = date
+    await assert.rejects(load())
+    assert.deepEqual(await load(true), saved)
+    rateDay = today
+    assert.deepEqual(await load(), price('EUR', 1250, '1.2', today))
+    assert.equal((await load(true)).usdCents, 1500)
+    const before = calls
+    await assert.rejects(load(false, gateway({ ...env, EPAY_PID: '102' })))
+    assert.equal(calls, before)
 })

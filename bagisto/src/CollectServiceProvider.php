@@ -10,11 +10,15 @@ final class CollectServiceProvider extends ServiceProvider
     {
         $this->mergeConfigFrom(__DIR__.'/../config/collect.php', 'stapleport');
         $this->mergeConfigFrom(__DIR__.'/../config/payment-methods.php', 'payment_methods');
-        $this->app->bind(Gateway::class, static fn () => new Gateway(
-            config('stapleport.network'),
-            config('stapleport.treasury'),
-            config('stapleport.rpc'),
-        ));
+        $this->app->bind(Gateway::class, static function ($app, array $parameters) {
+            $network = $parameters['network'] ?? config('stapleport.network');
+
+            return new Gateway(
+                $network,
+                $parameters['treasury'] ?? config('stapleport.treasury'),
+                $network === config('stapleport.network') ? config('stapleport.rpc') : '',
+            );
+        });
     }
 
     public function boot(): void

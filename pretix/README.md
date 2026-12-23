@@ -14,15 +14,15 @@ An unofficial, experimental payment provider for **self-hosted pretix**. It is m
 ## Price and reservation
 
 * Only USD and EUR events are supported. One USD is quoted as one USDT in live mode or one test USDSP in test mode. The merchant assumes the exchange risk.
-* For EUR, expose `GET /fx/eur` on the gateway's HTTPS origin. This additional route is required alongside EPay 0.1.1 for EUR events. Return HTTP 200 with JSON such as `{"currency":"EUR","usd":"1.1723","date":"2026-12-18"}`. The endpoint operator is responsible for the source and freshness of the rate. Return an error if no current quote is available.
-* The first payment attempt multiplies the EUR total by the decimal USD-per-EUR rate and rounds up to a whole cent. For example, 12.50 EUR at 1.1723 costs 14.66 USDT. The gateway shows the amount to pay. Check it before transferring. A timeout or invalid quote prevents checkout. The original amount and currency, rate, date, converted amount and merchant reference are stored on the pretix payment before submitting it. Retries of the same payment reuse those terms. A new payment can have a different quote.
+* For EUR, expose `GET /fx/eur` on the gateway's HTTPS origin. This additional route is required alongside EPay 0.1.2 for EUR events. Return HTTP 200 with JSON such as `{"currency":"EUR","usd":"1.1723","date":"2026-12-18"}`. Return the UTC date of the source quote. The provider rejects future dates and dates older than four UTC calendar days. Return an error if no current quote is available.
+* The first payment attempt multiplies the EUR total by the decimal USD-per-EUR rate and rounds up to a whole cent. For example, 12.50 EUR at 1.1723 costs 14.66 USDT. The gateway shows the amount to pay. Check it before transferring. A timeout or invalid quote prevents checkout. The original amount and currency, rate, date, converted amount and merchant reference are stored on the pretix payment before submitting it. Issued invoices keep their terms even when rates change. A new payment can have a different quote.
 * Standard pretix quotas already include unexpired cart reservations. Pending and paid orders also count toward quotas. The plugin opens checkout after order creation and leaves inventory and expiry to pretix. An unpaid or test order may reserve tickets until pretix expires or cancels it. Check the event's payment deadlines and scheduled expiry jobs. An expired gateway invoice alone does not release tickets.
 
 ## Install and configure
 
 Tested with Python 3.12, Django 5.2 and pretix 2026.10.2. Use a separate test installation first. Use PostgreSQL for production row locking.
 
-1. Download [Stapleport Collect EPay 0.1.1](https://github.com/ZWJKFLC/collect-downloads/releases/download/2026-12-23/stapleport-collect-epay-0.1.1.zip) separately. Follow the included `Stapleport_EPay/README.md` with Node.js 24. Keep the SDK next to the gateway. Use one process per persistent SQLite database, back up the database and WAL consistently and protect them outside the web root. Set `EPAY_DB` to its absolute path and `EPAY_TREASURY` to a public address. Never supply a wallet key or recovery phrase. Keep `EPAY_ALLOW_GET_KEY` unset.
+1. Download [Stapleport Collect EPay 0.1.2](https://github.com/ZWJKFLC/collect-downloads/releases/download/2026-12-23.2/stapleport-collect-epay-0.1.2.zip) separately. Follow the included `Stapleport_EPay/README.md` with Node.js 24. Keep the SDK next to the gateway. Use one process per persistent SQLite database, back up the database and WAL consistently and protect them outside the web root. Set `EPAY_DB` to its absolute path and `EPAY_TREASURY` to a public address. Never supply a wallet key or recovery phrase. Keep `EPAY_ALLOW_GET_KEY` unset.
 2. Install this package from its root in the same Python environment as pretix and include it in each web and worker deployment.
 
    ```sh
@@ -47,7 +47,11 @@ Tested with Python 3.12, Django 5.2 and pretix 2026.10.2. Use a separate test in
 
 ## Operations
 
-Use pretix provider 0.1.1 with EPay 0.1.1 and [interactive checkout 1.0.1](../checkout/README.md). Older gateways can still create invoices but cannot check the current pretix order. Upgrade all three and configure the gateway's `EPAY_CHECKOUT_URL` for protection against a stale payment link.
+Before upgrading, pause new Collect orders, back up both databases and record outstanding payment references. Install provider 0.1.2 on all workers and web servers. No new pretix tables are required. Keep the original merchant ID, network and gateway database for old payments.
+
+After a timeout, retry the same payment. The provider first sends a signed order lookup by the original reference. A matching pending invoice reuses the old trade and price. When EPay confirms the reference never existed and the EUR rate has expired, the provider saves a fresh rate and shows the updated amount. Check the new amount before trying again. If the gateway is unavailable, still creating the invoice, or has seen any payment, stop and reconcile the original reference. Older EPay 0.1.1 still accepts new invoices and existing notifications but cannot prove absence. Do not delete the old record to force a new quote.
+
+Use pretix provider 0.1.2 with EPay 0.1.2 and [interactive checkout](../checkout/README.md). Older gateways can still create invoices but cannot check the current pretix order. Upgrade all three and configure the gateway's `EPAY_CHECKOUT_URL` for protection against a stale payment link.
 
 Allow signed form POSTs with `X-Collect-Checkout: 1` at the existing notification URL. These checks verify the event, payment provider, saved amount, current order and deadline without issuing tickets. GET notifications still handle settlement. Cancel a disposable pending order or switch its payment method in staging and verify that refreshing the checkout hides the QR and payment controls.
 

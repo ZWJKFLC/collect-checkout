@@ -26,7 +26,14 @@ export async function status(app,cfg,callback,id,allowLegacy=false) {
   const row=await app.checkout(id)
   assert(row?.page_id===id && row.invoice)
   const inv=JSON.parse(row.invoice),order=JSON.parse(row.order_data)
-  const {address,chainId,amount,symbol,expiresAt,token}=inv
+  const {address,chainId,amount,symbol,token}=inv
+  let expiresAt=inv.expiresAt
+  assert(Number.isSafeInteger(expiresAt))
+  if (Object.hasOwn(order,'collect_until')) {
+    assert(/^[1-9]\d{0,10}$/.test(String(order.collect_until)) &&
+      ['string','number'].includes(typeof order.collect_until))
+    expiresAt=Math.min(expiresAt,Number(order.collect_until)*1000)
+  }
   assert(inv.network===cfg.network && inv.treasury.toLowerCase()===cfg.treasury.toLowerCase() &&
     inv.channel===row.trade_no && amount===order.money && symbol===cfg.type.toUpperCase())
   const invoice=validate({id,address,chainId,amount,symbol,expiresAt,token})

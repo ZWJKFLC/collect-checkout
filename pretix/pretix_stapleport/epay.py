@@ -3,7 +3,7 @@ import hmac
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import ROUND_CEILING, Decimal
 from http.client import HTTPException, HTTPSConnection
 from urllib.parse import urlencode
@@ -40,6 +40,12 @@ def quote(amount, currency, rate):
         raise GatewayError("Invalid rate date.") from None
     converted = (amount * Decimal(value)).quantize(Decimal("0.01"), rounding=ROUND_CEILING)
     return {"usd": money(converted), "usd_per_eur": value, "rate_date": day}
+
+
+def fresh(info):
+    if info["currency"] == "USD":
+        return True
+    return 0 <= (datetime.now(timezone.utc).date() - date.fromisoformat(info["rate_date"])).days <= 4
 
 
 def sign(fields, key):
@@ -100,10 +106,15 @@ class Gateway:
             else:
                 conn.request("POST", path, payload, {"Content-Type": "application/x-www-form-urlencoded"})
             response = conn.getresponse()
-            require(response.status == 200)
+            missing = response.status == 400 and path == "/api.php"
+            require(response.status == 200 or missing)
             raw = response.read(16385)
             require(len(raw) <= 16384)
             result = json.loads(raw)
+            if missing:
+                matches(result, {"code": -1, "collect_status": "not_found"})
+            else:
+                require(isinstance(result, dict) and result.get("collect_status") != "not_found")
         except (OSError, HTTPException, ValueError, RecursionError):
             raise GatewayError("Gateway unavailable.") from None
         finally:
@@ -118,6 +129,9 @@ class Gateway:
     def _post(self, path, fields):
         payload = urlencode(dict(fields, sign_type="MD5", sign=sign(fields, self.key)))
         result = self._request(path, payload)
+        if path == "/api.php" and "trade_no" not in fields and result.get("collect_status") == "not_found":
+            matches(result, {"code": -1, "pid": int(self.pid), "out_trade_no": fields["out_trade_no"]})
+            return None
         matches(result, {"code": 1})
         return result
 
@@ -133,9 +147,16 @@ class Gateway:
         return url
 
     def query(self, reference, trade, amount):
-        data = self._post(
-            "/api.php", {"act": "order", "pid": self.pid, "out_trade_no": reference, "trade_no": trade}
-        )
+        fields = {"act": "order", "pid": self.pid, "out_trade_no": reference}
+        if trade is not None:
+            fields["trade_no"] = trade
+        data = self._post("/api.php", fields)
+        if trade is None:
+            if data is None:
+                return None
+            trade = data.get("trade_no")
+            require(isinstance(trade, str) and re.fullmatch(r"[a-f0-9]{32}", trade))
+            matches(data, {"status": 0, "collect_status": "pending", "param": ""})
         matches(
             data,
             {

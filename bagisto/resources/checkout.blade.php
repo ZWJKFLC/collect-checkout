@@ -116,6 +116,8 @@ h2{font-size:21px}
     const usdt = '0x55d398326f99059fF775485246999027B3197955'
     const valid = value => /^0x[0-9a-f]{40}$/i.test(value) && value.toLowerCase() !== zero
     const lock = 'collect:sent:' + network + ':' + address.toLowerCase()
+    const coordinated = typeof navigator.locks?.request === 'function'
+    const validHash = value => typeof value === 'string' && /^0x[0-9a-f]{64}$/i.test(value)
     const seconds = () => Math.ceil(Number(expiry) - Date.now() / 1000)
     const labels = {
         paid: testInvoice ? ['Test invoice issued', 'The store received your test payment and issued a test invoice.'] : ['Payment confirmed', 'The store has confirmed your payment.'],
@@ -142,9 +144,11 @@ h2{font-size:21px}
         }
         byId('result').hidden = screen === 'pending' || screen === 'loading'
         byId('retry').hidden = screen !== 'unavailable'
+        byId('wallet').hidden = !coordinated
         byId('wallet').disabled = busy
         put('wallet', busy ? 'Check your wallet…' : account ? 'Switch network & pay' : 'Connect wallet')
-        put('account', account ? 'Connected · ' + account.slice(0, 6) + '…' + account.slice(-4) : 'Connect a browser wallet to review the transfer.')
+        put('account', !coordinated ? 'Automatic wallet payment requires Web Locks. Keep one checkout page open.' :
+            account ? 'Connected · ' + account.slice(0, 6) + '…' + account.slice(-4) : 'Connect a browser wallet to review the transfer.')
         if (screen !== 'loading') {
             const [title, detail] = labels[screen] || ['Waiting for payment', '']
             put('state', title)
@@ -155,7 +159,7 @@ h2{font-size:21px}
         put('received', 'Received · ' + received + ' ' + symbol)
         const s = seconds()
         put('time', screen === 'pending' ? [Math.floor(s / 60), s % 60].map(n => String(n).padStart(2, '0')).join(':') : '')
-        if (/^0x[0-9a-f]{64}$/i.test(sent)) {
+        if (validHash(sent)) {
             byId('receipt').href = explorer + '/tx/' + sent
             byId('receipt').hidden = false
         }
@@ -199,22 +203,15 @@ h2{font-size:21px}
         if (!condition) throw new WalletError(message)
     }
     async function pay() {
-        if (busy || byId('actions').hidden) return
+        if (!coordinated || busy || byId('actions').hidden) return
         busy = true
         put('issue', '')
         draw()
         const provider = window.ethereum
         const call = (method, params = []) => provider.request({method, params})
-        let locked = false
+        let attempt = ''
         try {
             guard(provider?.request, 'Open this page in a wallet browser or transfer manually.')
-            if (!account) {
-                const [from] = await call('eth_requestAccounts')
-                guard(valid(from), 'Select an account in your wallet.')
-                account = from
-                return
-            }
-            const from = account
             if (await call('eth_chainId') !== chainId) {
                 try {
                     await call('wallet_switchEthereumChain', [{chainId}])
@@ -230,30 +227,66 @@ h2{font-size:21px}
                     await call('wallet_switchEthereumChain', [{chainId}])
                 }
             }
+            const changed = 'Wallet changed. Reconnect and verify the network.'
+            guard(await call('eth_chainId') === chainId && provider === window.ethereum, changed)
+            if (!account) {
+                const [from] = await call('eth_requestAccounts')
+                guard(valid(from), 'Select an account in your wallet.')
+                const [current] = await call('eth_accounts')
+                guard(current?.toLowerCase() === from.toLowerCase() && await call('eth_chainId') === chainId &&
+                    provider === window.ethereum, changed)
+                account = from
+                return
+            }
+            const from = account
             const units = (BigInt(amount.replace('.', '')) * 10n ** 16n).toString(16)
             const tx = test ? {from, chainId, to:address, value:'0x' + units} : {
                 from, chainId, to:usdt, value:'0x0',
                 data:'0xa9059cbb' + address.slice(2).toLowerCase().padStart(64, '0') + units.padStart(64, '0')
             }
-            const [current] = await call('eth_accounts')
-            const chain = await call('eth_chainId')
-            if (!await fresh()) return
-            guard(current?.toLowerCase() === from.toLowerCase() && chain === chainId && provider === window.ethereum, 'Wallet changed. Reconnect and verify the network.')
-            sent = localStorage.getItem(lock)
-            if (sent) return
-            localStorage.setItem(lock, 'waiting')
-            locked = true
-            sent = 'waiting'
-            draw()
-            const hash = await call('eth_sendTransaction', [tx])
-            guard(/^0x[0-9a-f]{64}$/i.test(hash), 'Check your wallet for a transaction.')
-            sent = hash
-            localStorage.setItem(lock, hash)
+            await navigator.locks.request(lock, {ifAvailable: true}, async granted => {
+                guard(granted, 'This order is open in another wallet request. Check your wallet before continuing.')
+                if (!await fresh()) return
+                const checkedAt = Date.now()
+                const [current] = await call('eth_accounts')
+                const chain = await call('eth_chainId')
+                guard(current?.toLowerCase() === from.toLowerCase() && chain === chainId && provider === window.ethereum, changed)
+                guard(state === 'pending' && !polling && !held && !sent && !document.hidden && verified === generation &&
+                    seconds() > 15 && Date.now() - checkedAt < 10000, 'Recheck the order before continuing.')
+                sent = localStorage.getItem(lock)
+                if (sent) return
+                const pending = 'waiting:' + crypto.randomUUID()
+                localStorage.setItem(lock, pending)
+                attempt = pending
+                sent = pending
+                const request = call('eth_sendTransaction', [tx])
+                draw()
+                const hash = await request
+                guard(validHash(hash), 'Check your wallet for a transaction.')
+                sent = hash
+                if (localStorage.getItem(lock) === attempt) localStorage.setItem(lock, hash)
+            })
         } catch (error) {
             account = ''
-            if (locked && error?.code === 4001) {
-                localStorage.removeItem(lock)
-                sent = ''
+            if (attempt) {
+                try {
+                    if (localStorage.getItem(lock) === attempt) {
+                        const hash = [error?.hash, error?.transactionHash, error?.data?.transactionHash, error?.receipt?.transactionHash].find(validHash)
+                        if (hash) {
+                            sent = hash
+                            localStorage.setItem(lock, hash)
+                        } else if (error?.code === 4001 && !error.hash && !error.transactionHash && !error.data &&
+                            !error.receipt && !error.cause && !/0x[0-9a-f]{64}/i.test(error.message || '')) {
+                            localStorage.removeItem(lock)
+                            sent = ''
+                        }
+                    }
+                } catch { sent ||= attempt }
+            }
+            if (!sent && state === 'pending') {
+                invalidate()
+                if (polling) await polling
+                await poll()
             }
             if (state === 'pending') put('issue', sent ? 'Verify the transaction in your wallet before taking further action.' :
                 error?.code === 4001 ? 'Wallet request cancelled.' :
@@ -363,11 +396,21 @@ h2{font-size:21px}
         invalidate()
         poll()
     })
-    try { sent = localStorage.getItem(lock) } catch {}
+    try { sent = localStorage.getItem(lock) } catch {
+        state = 'invalid'
+        draw()
+        return
+    }
     window.addEventListener('storage', event => {
         if (event.key === lock) {
-            sent = event.newValue
-            draw()
+            if (event.newValue) {
+                sent = event.newValue
+                draw()
+            } else if (event.oldValue?.startsWith('waiting:') && event.oldValue === sent && !localStorage.getItem(lock)) {
+                sent = ''
+                invalidate()
+                poll()
+            }
         }
     })
     copy('copy', address)

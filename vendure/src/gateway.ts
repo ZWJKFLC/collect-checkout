@@ -47,37 +47,53 @@ export function gateway(env: NodeJS.ProcessEnv = process.env) {
             method: 'POST', body, redirect: 'error',
             signal: AbortSignal.timeout(path === '/api.php' ? 4500 : 30000)
         })
-        ensure(response.ok)
         const data = await response.json() as Record<string, unknown>
-        ensure(data.code === 1)
+        if (response.status === 400 && path === '/api.php' && !fields.trade_no && data.code === -1 &&
+            data.collect_status === 'not_found' && data.pid === Number(pid) && data.out_trade_no === fields.out_trade_no) {
+            return undefined
+        }
+        ensure(response.ok && data.code === 1)
         return data
     }
 
-    function terms(code: string, cents: number): Terms {
+    function terms(code: string, cents: number, attempt = 0): Terms {
         ensure(typeof code === 'string' && code.length && Number.isSafeInteger(cents) &&
-            cents > 0 && cents <= 99999999999999)
+            cents > 0 && cents <= 99999999999999 && Number.isSafeInteger(attempt) && attempt >= 0)
+        const key = attempt === 0 ? code : JSON.stringify(['retry', code, attempt])
         return {
-            out_trade_no: 'vd-' + createHash('sha256').update(code).digest('hex').slice(0, 40),
+            out_trade_no: 'vd-' + createHash('sha256').update(key).digest('hex').slice(0, 40),
             name: 'Vendure ' + currency + ' checkout',
             money: Math.floor(cents / 100) + '.' + String(cents % 100).padStart(2, '0'),
             pid, type
         }
     }
 
-    async function query(expected: Terms, trade: string) {
-        const data = await post('/api.php', {
-            act: 'order', pid, trade_no: trade, out_trade_no: expected.out_trade_no
-        })
-        ensure(data.trade_no === trade && data.out_trade_no === expected.out_trade_no &&
+    async function lookup(expected: Terms, trade?: string) {
+        const fields: Fields = { act: 'order', pid, out_trade_no: expected.out_trade_no }
+        if (trade !== undefined) {
+            ensure(/^[0-9a-f]{32}$/.test(trade))
+            fields.trade_no = trade
+        }
+        const data = await post('/api.php', fields)
+        if (!data && trade === undefined) return
+        ensure(data && typeof data.trade_no === 'string' && /^[a-f0-9]{32}$/.test(data.trade_no) &&
+            (trade === undefined || data.trade_no === trade) && data.out_trade_no === expected.out_trade_no &&
             data.pid === Number(pid) && data.name === expected.name && data.money === expected.money &&
             data.type === type && data.currency === currency && data.network === network && data.param === '')
         return data
     }
 
-    async function create(expected: Terms, clientip: string) {
+    async function query(expected: Terms, trade: string) {
+        const data = await lookup(expected, trade)
+        ensure(data)
+        return data
+    }
+
+    async function create(expected: Terms, clientip: string, recovered?: string) {
         ensure(isIP(clientip))
         const data = await post('/mapi.php', { ...expected, clientip, notify_url: notify, return_url: back })
-        ensure(typeof data.trade_no === 'string' && /^[0-9a-f]{32}$/.test(data.trade_no))
+        ensure(data && typeof data.trade_no === 'string' && /^[0-9a-f]{32}$/.test(data.trade_no) &&
+            (!recovered || recovered === data.trade_no))
         ensure(typeof data.payurl === 'string' && data.payurl.startsWith(origin + '/pay/') &&
             /^[0-9a-f]{32}$/.test(data.payurl.slice(origin.length + 5)))
         const invoice = await query(expected, data.trade_no)
@@ -111,7 +127,7 @@ export function gateway(env: NodeJS.ProcessEnv = process.env) {
         return validate(Object.entries(body), true)
     }
 
-    return { network, currency, origin, terms, create, verify, verifyCheckout, query }
+    return { network, currency, origin, terms, create, verify, verifyCheckout, lookup, query }
 }
 
 export type Gateway = ReturnType<typeof gateway>

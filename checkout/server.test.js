@@ -29,6 +29,16 @@ test('only verified and unexpired pending invoices disclose payment details',asy
   await assert.rejects(status(stub('pending'),{...cfg,treasury:invoice.address},null,id))
 })
 
+test('the signed shop deadline can only shorten the invoice validity',async()=>{
+  const check=until=>status(stub('pending',{order_data:JSON.stringify({money:invoice.amount,collect_until:until})}),cfg,null,id)
+  const seconds=Math.floor(Date.now()/1000)
+  assert.equal((await check(seconds+90)).invoice.expiresAt,(seconds+90)*1000)
+  assert.equal((await check(String(seconds+90))).invoice.expiresAt,(seconds+90)*1000)
+  assert.equal((await check(seconds+7200)).invoice.expiresAt,invoice.expiresAt)
+  assert.deepEqual(await check(seconds+15),{state:'expired'})
+  for(const invalid of ['-5','90.5',Date.now(),null,'',false,[seconds+90]]) await assert.rejects(check(invalid))
+})
+
 test('legacy mode is explicit and never permits old gateways, confirming invoices or stale details',async()=>{
   const legacy={...cfg,checkout:undefined}
   assert.deepEqual(await status({},legacy,null,id,true),{state:'upgrade'})
@@ -46,10 +56,10 @@ test('SP receipts have no merchant return and cannot be presented as live paymen
 })
 
 const epay=process.env.EPAY_DIR
-test('EPay 0.1.1 HTTP routes recheck the merchant and preserve partial receipts across errors and rollbacks',
+test('EPay HTTP routes recheck the merchant and preserve partial receipts across errors and rollbacks',
   {skip:!epay}, async t=>{
     const {gateway}=await import(join(epay,'gateway.js'))
-    const {sign,callback}=await import(join(epay,'protocol.js'))
+    const {sign,callback,deadline}=await import(join(epay,'protocol.js'))
     let now=Date.now(),checks=0,deliveries=0,number=0,answer='payable'
     const pending={status:'pending',paid:false,paymentObserved:false}
     let result=pending
@@ -80,9 +90,9 @@ test('EPay 0.1.1 HTTP routes recheck the merchant and preserve partial receipts 
       assert.equal(response.status,200)
       return response.json()
     }
-    const create=async ref=>{
+    const create=async (ref,extra={})=>{
       const order=await request('/mapi.php',{pid:cfg.pid,type:cfg.type,out_trade_no:ref,name:'Order',money:'10.00',
-        notify_url:cfg.notify,return_url:cfg.back,clientip:'127.0.0.1'})
+        notify_url:cfg.notify,return_url:cfg.back,clientip:'127.0.0.1',...extra})
       assert.equal(order.checkout_check,true)
       return order.payurl.split('/').pop()
     }
@@ -126,4 +136,17 @@ test('EPay 0.1.1 HTTP routes recheck the merchant and preserve partial receipts 
     await app.tick()
     await app.tick()
     assert.equal(deliveries,1)
+    if (deadline) {
+      const until=Math.floor(now/1000)+90
+      const limited=await create('limited',{collect_until:until})
+      assert.equal((await check(limited,'pending')).invoice.expiresAt,until*1000)
+      now=until*1000
+      await check(limited,'unavailable')
+      now+=31000
+      result={paid:true,status:'paid',paymentObserved:true}
+      await check(limited,'review')
+      result=pending
+      await app.tick()
+      assert.equal(deliveries,1)
+    }
   })

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ZeroAddress, parseUnits } from 'ethers'
-import { automatic, cents, claim, send } from './network.js'
+import { automatic, cents, claim, connect, send } from './network.js'
 
 const from='0x'+'1'.repeat(40)
 const sp={chainId:78756, token:ZeroAddress, symbol:'USDSP', address:'0x'+'2'.repeat(40), amount:'10.60',expiresAt:Date.now()+60000}
@@ -10,7 +10,10 @@ const hash='0x'+'a'.repeat(64)
 function provider(){
   return {chain:'0x38',added:false,protected:false,async request({method,params}){
     if(method==='eth_chainId') return this.chain
-    if(method==='eth_accounts') return [this.account || from]
+    if(method==='eth_accounts' || method==='eth_requestAccounts') {
+      if (method==='eth_requestAccounts') this.onConnect=this.chain
+      return [this.account || from]
+    }
     if(method==='wallet_switchEthereumChain'){
       if(!this.added) throw {code:4902}
       this.chain=params[0].chainId
@@ -34,34 +37,38 @@ test('EUR quotes round up to cents',()=>{
 })
 test('add missing SP network, switch and send exact native value',async()=>{
   const w=provider()
-  assert.equal(await send(sp,w,from,()=>w.protected=true),hash)
+  assert.equal(await connect(sp,w),from)
+  assert.equal(w.onConnect,'0x133a4')
+  assert.equal(await send(sp,w,from,()=>{},()=>w.protected=true),hash)
   assert.equal(w.chain,'0x133a4')
   assert.deepEqual(w.metadata,{chainId:'0x133a4',chainName:'Stapleport Testnet',
     nativeCurrency:{name:'Stapleport USD',symbol:'USDSP',decimals:18},
     rpcUrls:['https://rpc-test.stapleport.com'],blockExplorerUrls:['https://blockscan-test.stapleport.com']})
-  assert.deepEqual(w.tx,{from,to:sp.address,value:'0x'+parseUnits('10.60').toString(16)})
+  assert.deepEqual(w.tx,{from,chainId:w.chain,to:sp.address,value:'0x'+parseUnits('10.60').toString(16)})
 })
 test('refuse a chain change during checkout',async()=>{
   const w=provider()
-  await assert.rejects(send(sp,w,from,()=>{w.protected=true;w.chain='0x38'}),/Verification failed/)
+  await assert.rejects(send(sp,w,from,()=>{w.chain='0x38'},()=>w.protected=true),/Verification failed/)
+  assert.equal(w.protected,false)
   assert.equal(w.tx,undefined)
 })
 test('refuse changed accounts, expired invoices and preflight errors before wallet submission',async()=>{
   for (const change of [(a,w)=>{w.account=sp.address},a=>{a.expiresAt=Date.now()+5000},()=>{throw Error('blocked')}]) {
     const w=provider(),a={...bsc}
-    await assert.rejects(send(a,w,from,()=>{w.protected=true;change(a,w)}),/Verification failed|blocked/)
+    await assert.rejects(send(a,w,from,()=>change(a,w),()=>w.protected=true),/Verification failed|blocked/)
+    assert.equal(w.protected,false)
     assert.equal(w.tx,undefined)
   }
 })
 test('BSC uses a fixed token transfer with no native value',async()=>{
   const w=provider()
   w.chain='0x1'
-  await send(bsc,w,from,()=>w.protected=true)
+  await send(bsc,w,from,()=>{},()=>w.protected=true)
   assert.deepEqual(w.metadata,{chainId:'0x38',chainName:'BNB Smart Chain Mainnet',
     nativeCurrency:{name:'BNB Chain Native Token',symbol:'BNB',decimals:18},
     rpcUrls:['https://bsc-dataseed1.bnbchain.org'],blockExplorerUrls:['https://bscscan.com']})
   const data='0xa9059cbb'+bsc.address.slice(2).padStart(64,'0')+parseUnits('10.60').toString(16).padStart(64,'0')
-  assert.deepEqual(w.tx,{from,to:bsc.token,value:'0x0',data})
+  assert.deepEqual(w.tx,{from,chainId:w.chain,to:bsc.token,value:'0x0',data})
 })
 test('no faucet or automatic payment on BSC',async()=>{
   await assert.rejects(automatic(bsc,()=>{}),/Verification failed/)

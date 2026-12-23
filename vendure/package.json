@@ -1,6 +1,6 @@
 {
   "name": "vendure-plugin-stapleport-collect",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Stapleport Collect hosted USDT checkout on BSC for USD and EUR orders in Vendure",
   "license": "MIT",
   "main": "dist/index.js",

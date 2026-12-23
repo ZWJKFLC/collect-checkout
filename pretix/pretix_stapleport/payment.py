@@ -10,7 +10,7 @@ from pretix.base.models import Order, OrderPayment
 from pretix.base.payment import BasePaymentProvider, PaymentException
 from pretix.helpers.urls import mainreverse_absolute
 
-from .epay import Gateway, GatewayError, matches, money, quote, require
+from .epay import Gateway, GatewayError, fresh, matches, money, quote, require
 
 
 def gateway():
@@ -65,15 +65,19 @@ def lock_payment(pk):
 
 
 def issue(payment, client):
+    recovered = None
+    changed = False
     with transaction.atomic():
         record = lock_payment(payment.pk)
         check_order(record, client)
         require(record.state in {OrderPayment.PAYMENT_STATE_CREATED, OrderPayment.PAYMENT_STATE_PENDING})
         info = record.info_data
-        if not info:
+        new = not info
+        if new:
             require(record.state == OrderPayment.PAYMENT_STATE_CREATED)
             rate = client.eur_rate() if record.order.event.currency == "EUR" else None
             info = snapshot(client, record, f"ptx-{record.pk}-{secrets.token_hex(16)}", rate)
+            require(fresh(info))
             record.info_data = info
             record.save(update_fields=["info"])
         require(isinstance(info.get("reference"), str))
@@ -82,8 +86,25 @@ def issue(payment, client):
             require(all(info.get(k) == v for k, v in expected.items()))
             return client.checkout_url(info.get("payurl"))
         require(info == expected)
+        if not new:
+            found = client.query(info["reference"], None, Decimal(info["usd"]))
+            if found is not None:
+                recovered = found["trade_no"]
+            elif not fresh(info):
+                expected = snapshot(client, record, info["reference"], client.eur_rate())
+                require(fresh(expected))
+                record.info_data = expected
+                record.save(update_fields=["info"])
+                changed = True
 
+    if changed:
+        raise PaymentException(
+            f'The previous quote expired. The new amount is {expected["usd"]} {client.asset.upper()} '
+            f'for {expected["amount"]} EUR. Check the new amount before starting payment again.'
+        )
+    require(recovered or fresh(expected))
     trade, url = client.create(expected["reference"], Decimal(expected["usd"]))
+    require(not recovered or trade == recovered)
     complete = dict(expected, trade=trade, payurl=url)
     with transaction.atomic():
         record = lock_payment(payment.pk)

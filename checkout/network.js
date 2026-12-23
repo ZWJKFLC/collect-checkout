@@ -92,7 +92,7 @@ export async function claim(a, address) {
   assert(validHash(r.txHash))
   return r.txHash
 }
-export async function automatic(a, protect) {
+export async function automatic(a, preflight, reserve) {
   validate(a)
   assert(isTest(a))
   const value = parseUnits(a.amount)
@@ -116,12 +116,14 @@ export async function automatic(a, protect) {
   const tx = Transaction.from({type:0,chainId:78756,nonce:0,to:a.address,value,gasLimit,gasPrice})
   tx.signature = key.sign(tx.unsignedHash)
   await chain()
-  await protect()
-  const sent = await rpc('eth_sendRawTransaction',tx.serialized)
+  const serialized = tx.serialized
+  await preflight()
+  reserve()
+  const sent = await rpc('eth_sendRawTransaction',serialized)
   assert(sent === tx.hash)
   return sent
 }
-export async function send(a, wallet, from, protect) {
+async function switchNetwork(a, wallet) {
   validate(a)
   const chainId = toQuantity(a.chainId)
   const test = isTest(a)
@@ -137,13 +139,30 @@ export async function send(a, wallet, from, protect) {
       await call('wallet_switchEthereumChain',[{chainId}])
     }
   }
+  assert(await call('eth_chainId') === chainId)
+  return call
+}
+export async function connect(a, wallet) {
+  const call = await switchNetwork(a,wallet)
+  const from = getAddress((await call('eth_requestAccounts'))[0])
+  assert(from !== ZeroAddress && getAddress((await call('eth_accounts'))[0]) === from)
+  assert(await call('eth_chainId') === toQuantity(a.chainId))
+  return from
+}
+export async function send(a, wallet, from, preflight, reserve) {
+  const call = await switchNetwork(a,wallet)
+  const chainId = toQuantity(a.chainId)
+  const test = isTest(a)
   const value = parseUnits(a.amount)
   const tx = test ? {from,to:a.address,value:toQuantity(value)} :
     {from,to:bscToken,value:'0x0',data:contracts.encodeFunctionData('transfer',[a.address,value])}
   assert(getAddress((await call('eth_accounts'))[0]) === from)
-  await protect()
-  assert(getAddress((await call('eth_accounts'))[0]) === from && Date.now()+15000<a.expiresAt)
+  await preflight()
+  assert(getAddress((await call('eth_accounts'))[0]) === from)
   assert(await call('eth_chainId') === chainId)
+  assert(Date.now()+15000<a.expiresAt)
+  tx.chainId=chainId
+  reserve()
   const hash = await call('eth_sendTransaction',[tx])
   assert(validHash(hash))
   return hash

@@ -2,7 +2,7 @@ import json
 import os
 import secrets
 import subprocess
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from http.client import HTTPConnection
 from pathlib import Path
@@ -345,6 +345,10 @@ def test_reject_http_and_test_mode(pending, client, monkeypatch):
     assert payment.state == "pending"
 
 
+def utc_date(offset=0):
+    return (datetime.now(timezone.utc).date() + timedelta(days=offset)).isoformat()
+
+
 def test_locked_quote(setup, monkeypatch):
     provider, payment = setup
     provider.event.currency = "EUR"
@@ -354,7 +358,7 @@ def test_locked_quote(setup, monkeypatch):
 
     def exchange(self, path, payload=None):
         assert path == "/fx/eur" and payload is None
-        return {"currency": "EUR", "usd": next(rates), "date": "2026-12-18"}
+        return {"currency": "EUR", "usd": next(rates), "date": utc_date()}
 
     def broken(self, path, fields):
         attempts.append(fields)
@@ -367,9 +371,10 @@ def test_locked_quote(setup, monkeypatch):
             provider.execute_payment(None, payment)
     payment.refresh_from_db()
     info = payment.info_data
-    assert attempts[0] == attempts[1] and attempts[1]["money"] == "14.66"
+    assert attempts[0]["money"] == "14.66"
+    assert attempts[1] == {"act": "order", "pid": "153", "out_trade_no": info["reference"]}
     assert (info["currency"], info["amount"], info["usd"]) == ("EUR", "12.50", "14.66")
-    assert (info["usd_per_eur"], info["rate_date"]) == ("1.1723", "2026-12-18")
+    assert (info["usd_per_eur"], info["rate_date"]) == ("1.1723", utc_date())
     OrderPayment.objects.filter(pk=payment.pk).update(info=json.dumps(dict(info, usd="14.65")))
     with pytest.raises(PaymentException):
         provider.execute_payment(None, payment)
@@ -401,11 +406,113 @@ def test_invalid_fx(setup, monkeypatch):
         {"usd": "-1"},
         {"currency": "USD"},
         {"date": "2026-02-31"},
+        {"date": utc_date(-5)},
+        {"date": utc_date(1)},
         {"date": None},
     ]:
-        rate = dict({"usd": "1.1723", "currency": "EUR", "date": "2026-12-18"}, **change)
+        rate = dict({"usd": "1.1723", "currency": "EUR", "date": utc_date()}, **change)
         monkeypatch.setattr(Gateway, "_request", lambda *args, rate=rate: rate)
         with pytest.raises(PaymentException):
             provider.execute_payment(None, payment)
     payment.refresh_from_db()
     assert not payment.info_data
+
+
+
+def old_quote(provider, payment):
+    from pretix_stapleport.payment import snapshot
+    provider.event.currency = "EUR"
+    provider.event.save(update_fields=["currency"])
+    payment.order.event = provider.event
+    info = snapshot(gateway(), payment, f"ptx-{payment.pk}-" + "a" * 32,
+                    {"usd_per_eur": "1.1723", "rate_date": utc_date(-8)})
+    payment.info_data = info
+    payment.save(update_fields=["info"])
+    return info
+
+
+def test_unknown_issuance_recovery(setup, monkeypatch):
+    provider, payment = setup
+    info = old_quote(provider, payment)
+    trade = "a" * 32
+    link = "https://pay.example.com/pay/" + "b" * 32
+    response = dict(out_trade_no=info["reference"], trade_no=trade, name="pretix tickets", type="usdt",
+                    money="14.66", network="bsc", currency="USDT", pid=153, status=0,
+                    collect_status="pending", param="")
+    seen = []
+
+    def request(self, path, fields):
+        seen.append(path)
+        assert fields["out_trade_no"] == info["reference"]
+        if path == "/api.php":
+            assert "trade_no" not in fields
+            return response
+        assert path == "/mapi.php" and fields["money"] == "14.66"
+        return {"trade_no": trade, "payurl": link}
+
+    monkeypatch.setattr(Gateway, "_post", request)
+    monkeypatch.setattr(Gateway, "eur_rate", lambda self: pytest.fail("Issued quote must never change"))
+    for status in ["confirming", "paid", "test_paid", "expired", "review", "creating"]:
+        response["collect_status"] = status
+        with pytest.raises(PaymentException):
+            provider.execute_payment(None, payment)
+    assert set(seen) == {"/api.php"}
+    response["collect_status"] = "pending"
+    assert provider.execute_payment(None, payment) == link
+    assert seen[-2:] == ["/api.php", "/mapi.php"]
+    payment.refresh_from_db()
+    assert payment.info_data == dict(info, trade=trade, payurl=link)
+    assert provider.execute_payment(None, payment) == link
+
+
+def test_requote_only_after_authenticated_absence(setup, monkeypatch):
+    provider, payment = setup
+    info = old_quote(provider, payment)
+    calls = []
+    origin = gateway().origin
+    missing = dict(code=-1, msg="Order not found", collect_status="not_found", out_trade_no=info["reference"], pid=153)
+    result = missing
+    status = 400
+
+    class Connection:
+        def request(self, method, path, payload=None, headers=None):
+            self.path = path
+            calls.append(path)
+            if path == "/api.php":
+                values = dict(parse_qsl(payload))
+                assert values["sign"] == sign(values, gateway().key)
+                assert values["out_trade_no"] == info["reference"]
+                assert "trade_no" not in values
+            elif path == "/mapi.php":
+                assert dict(parse_qsl(payload))["money"] == "15.00"
+
+        def getresponse(self):
+            self.status = status if self.path == "/api.php" else 200
+            return self
+
+        def read(self, limit):
+            data = {"/api.php": result, "/fx/eur": {"currency": "EUR", "date": utc_date(), "usd": "1.2"},
+                    "/mapi.php": {"code": 1, "trade_no": "c" * 32, "payurl": origin + "/pay/" + "d" * 32}}
+            return json.dumps(data[self.path]).encode()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(Gateway, "_connection", lambda self: Connection())
+    for status, result in [(400, dict(missing, pid=154)), (400, dict(missing, out_trade_no="x")),
+                           (400, dict(missing, collect_status="creating")), (400, {"code": -1}),
+                           (503, missing), (200, missing)]:
+        with pytest.raises(PaymentException):
+            provider.execute_payment(None, payment)
+    assert set(calls) == {"/api.php"}
+    payment.refresh_from_db()
+    assert payment.info_data == info
+    status, result = 400, missing
+    with pytest.raises(PaymentException, match="15.00 USDT"):
+        provider.execute_payment(None, payment)
+    payment.refresh_from_db()
+    assert calls[-2:] == ["/api.php", "/fx/eur"]
+    assert payment.info_data["reference"] == info["reference"]
+    assert payment.info_data["usd"] == "15.00"
+    assert provider.execute_payment(None, payment) == origin + "/pay/" + "d" * 32
+    assert calls[-2:] == ["/api.php", "/mapi.php"]

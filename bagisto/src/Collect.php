@@ -4,6 +4,7 @@ namespace Stapleport\Bagisto;
 
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use phpseclib4\Crypt\Hash;
 use Throwable;
 use Webkul\Checkout\Facades\Cart;
 use Webkul\Payment\Payment\Payment;
@@ -12,7 +13,7 @@ use Webkul\Sales\Transformers\OrderResource;
 
 final class Collect extends Payment
 {
-    public const VERSION = '0.1.1';
+    public const VERSION = '0.1.2';
 
     protected string $code = 'stapleport';
 
@@ -53,9 +54,9 @@ final class Collect extends Payment
 
         $reference = bin2hex(random_bytes(16));
         $channel = bin2hex(random_bytes(16));
-        $sponsor = config('stapleport.sponsor') === true && class_exists(\phpseclib4\Crypt\Hash::class);
+        $sponsor = config('stapleport.sponsor') === true && class_exists(Hash::class);
         $path = $sponsor
-            ? '0x'.bin2hex((new \phpseclib4\Crypt\Hash('keccak256'))->hash($channel))
+            ? '0x'.bin2hex((new Hash('keccak256'))->hash($channel))
             : '0x'.bin2hex(random_bytes(32));
         $snap = $gateway->snapshot($path);
         Gateway::check($snap['received'] === '0');

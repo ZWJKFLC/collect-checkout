@@ -16,7 +16,7 @@ export class CollectQuote {
     reference!: string
 
     @Column({ type: 'simple-json' })
-    price!: Price
+    price!: Price & { merchant?: string }
 }
 
 export function price(currency: string, cents: number, rate = '1', date = ''): Price {
@@ -39,27 +39,53 @@ export function samePrice(a: Price, b: Price) {
         a.date === b.date && a.rate === b.rate
 }
 
+function fresh(value: Price) {
+    if (value.currency === 'USD') return true
+    const age = Date.now() - Date.parse(value.date)
+    return age >= 0 && age < 5 * 86400000
+}
+
+async function current(client: Gateway, currency: string, cents: number) {
+    if (currency !== 'EUR') return price(currency, cents)
+    const response = await fetch(client.origin + '/fx/eur', {
+        method: 'GET', redirect: 'error', signal: AbortSignal.timeout(4500)
+    })
+    ensure(response.ok)
+    const fx = await response.json() as { currency: string, usd: string, date: string }
+    ensure(fx.currency === currency && typeof fx.usd === 'string' && typeof fx.date === 'string')
+    const value = price(currency, cents, fx.usd, fx.date)
+    ensure(fresh(value))
+    return value
+}
+
 export async function quote(connection: TransactionalConnection, client: Gateway, code: string,
-    currency: string, cents: number, existingOnly = false) {
-    const reference = client.terms(code, cents).out_trade_no
+    currency: string, cents: number, existingOnly = false, attempt = 0): Promise<Price & { recovered?: string }> {
+    const { out_trade_no: reference, pid } = client.terms(code, cents, attempt)
+    const merchant = JSON.stringify([client.origin, pid, client.network])
     const repository = connection.rawConnection.getRepository(CollectQuote)
-    let entry = await repository.findOneBy({ reference })
-    if (!entry && !existingOnly) {
-        let value: Price
-        if (currency === 'EUR') {
-            const response = await fetch(client.origin + '/fx/eur', {
-                method: 'GET', redirect: 'error', signal: AbortSignal.timeout(4500)
-            })
-            ensure(response.ok)
-            const fx = await response.json() as { currency: string, usd: string, date: string }
-            ensure(fx.currency === currency && typeof fx.usd === 'string' && typeof fx.date === 'string')
-            value = price(currency, cents, fx.usd, fx.date)
-            const age = Date.now() - Date.parse(value.date)
-            ensure(age >= 0 && age < 5 * 86400000)
-        } else value = price(currency, cents)
-        await repository.createQueryBuilder().insert().values({ reference, price: value }).orIgnore().execute()
-        entry = await repository.findOneBy({ reference })
+    const entry = await repository.findOneBy({ reference })
+    if (!entry) {
+        ensure(!existingOnly)
+        const value = await current(client, currency, cents)
+        await repository.createQueryBuilder().insert().values({ reference, price: { ...value, merchant } }).orIgnore().execute()
+        const saved = await repository.findOneBy({ reference })
+        ensure(saved && samePrice(saved.price, value) && saved.price.merchant === merchant && fresh(value))
+        return value
     }
-    ensure(entry && samePrice(entry.price, price(currency, cents, entry.price.rate, entry.price.date)))
-    return entry.price
+    const saved = price(currency, cents, entry.price.rate, entry.price.date)
+    ensure(samePrice(saved, entry.price) && (entry.price.merchant === undefined || entry.price.merchant === merchant))
+    if (existingOnly) return saved
+    const issued = await client.lookup(client.terms(code, saved.usdCents, attempt))
+    if (issued) {
+        ensure(issued.status === 0 && issued.collect_status === 'pending' && typeof issued.trade_no === 'string')
+        return { ...saved, recovered: issued.trade_no }
+    }
+    if (fresh(saved)) return saved
+    const value = await current(client, currency, cents)
+    const updated = await repository.createQueryBuilder().update()
+        .set({ price: { ...value, merchant } })
+        .where('reference = :reference AND price = :old', { reference, old: JSON.stringify(entry.price) })
+        .execute()
+    ensure(updated.affected === 1 && fresh(value))
+    return value
 }

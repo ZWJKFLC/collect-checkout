@@ -52,6 +52,12 @@ config([
 ]);
 session()->start();
 if (! $real) {
+    config(['stapleport.network' => 'sp-testnet', 'stapleport.rpc' => 'https://rpc.example.org']);
+    $prior = app(Gateway::class, ['network' => 'bsc', 'treasury' => '0x'.str_repeat('c', 40)]);
+    expectCollect($prior->chainId === 56 && $prior->treasury === '0x'.str_repeat('c', 40)
+        && $prior->rpc !== 'https://rpc.example.org' && app(Gateway::class)->rpc === 'https://rpc.example.org',
+        'History used the current network or modified the configured RPC');
+    config(['stapleport.rpc' => '']);
     Http::preventStrayRequests();
     Http::fake(static function ($request) {
         config(['fixture.calls' => config('fixture.calls', 0) + 1]);
@@ -70,10 +76,11 @@ if (! $real) {
 
         return Http::response(['success' => true, 'order' => $order], 201);
     });
-    app()->bind(Gateway::class, static fn () => new class(config('stapleport.network'), config('stapleport.treasury')) extends Gateway
+    app()->bind(Gateway::class, static fn ($app, array $parameters) => new class($parameters['network'] ?? config('stapleport.network'), $parameters['treasury'] ?? config('stapleport.treasury')) extends Gateway
     {
         public function snapshot(string $path, ?object $saved = null): array
         {
+            config(['fixture.lastNetwork' => $this->network, 'fixture.lastTreasury' => $this->treasury]);
             if (config('fixture.unverified')) {
                 throw new UnverifiedReceipt;
             }
@@ -125,6 +132,8 @@ $cases = $real ? [['sp-testnet', 'USD', 'real']] : [
     ['bsc', 'USD', 'unverified'],
     ['bsc', 'USD', 'rollback'],
     ['bsc', 'USD', 'mismatch'],
+    ['bsc', 'USD', 'historical'],
+    ['sp-testnet', 'USD', 'historical-test'],
     ['bsc', 'USD', 'overpaid'],
     ['bsc', 'USD', 'expired'],
     ['bsc', 'USD', 'late'],
@@ -268,6 +277,44 @@ try {
                 expectCollect(callCollect($status)->getStatusCode() === 503, 'Legacy checkout accepted');
                 $payments->update(['pid' => 'direct']);
                 $unpaid();
+            } elseif (in_array($case, ['historical', 'historical-test'], true)) {
+                $other = $network === 'bsc' ? 'sp-testnet' : 'bsc';
+                $changed = '0x'.str_repeat('c', 40);
+                $one = ['reference' => $reference];
+                $inspect = $one + ['--inspect' => true, '--operator' => 'staging'];
+                config(['stapleport.network' => $other, 'stapleport.treasury' => $changed, 'fixture.received' => $wei,
+                    'fixture.lastNetwork' => null, 'fixture.lastTreasury' => null]);
+                expectCollect(Artisan::call('stapleport:reconcile', ['--history' => true]) === 0, 'History failed');
+                $history = Artisan::output();
+                expectCollect(str_contains($history, "reference=$reference state=pending network=$network")
+                    && str_contains($history, 'reason=network'), 'History missed old network');
+                expectCollect(Artisan::call('stapleport:reconcile', ['--history' => true, '--after' => $row->order_id]) === 0
+                    && ! str_contains(Artisan::output(), $reference), 'History cursor ignored');
+                expectCollect(Artisan::call('stapleport:reconcile') === 0
+                    && str_contains(Artisan::output(), '--history'), 'No warning for skipped payment');
+                expectCollect(Artisan::call('stapleport:reconcile', $one) !== 0, 'Mismatched normal reconciliation accepted');
+                config(['stapleport.network' => $network]);
+                expectCollect(Artisan::call('stapleport:reconcile', ['--history' => true]) === 0
+                    && str_contains(Artisan::output(), 'reason=treasury'), 'Changed treasury not visible');
+                config(['stapleport.enabled' => false, 'stapleport.network' => $other]);
+                expectCollect(Artisan::call('stapleport:reconcile', ['--history' => true]) === 0
+                    && str_contains(Artisan::output(), 'reason=disabled'), 'Disabled method not visible');
+                expectCollect(Artisan::call('stapleport:reconcile', $one) !== 0
+                    && Artisan::call('stapleport:reconcile', $one + ['--inspect' => true]) !== 0
+                    && Artisan::call('stapleport:reconcile', $inspect + ['--history' => true]) !== 0
+                    && ! config('fixture.lastNetwork'), 'Disabled checkout, invalid options or history performed RPC');
+                expectCollect(Artisan::call('stapleport:reconcile', $inspect) === 0
+                    && str_contains(Artisan::output(), "received_base=$wei")
+                    && config('fixture.lastNetwork') === $network && config('fixture.lastTreasury') === $treasury
+                    && $payments->value('state') === 'confirming', 'Inspection lost the original payment');
+                $unpaid();
+                config(['stapleport.enabled' => true, 'stapleport.network' => $network, 'stapleport.treasury' => $treasury,
+                    'stapleport.test_invoices' => false, 'fixture.received' => '0']);
+                expectCollect(! collectStatus($status)['payable'], 'Inspection allowed duplicate payment');
+                config(['fixture.received' => $wei]);
+                foreach ([1, 2] as $attempt) {
+                    expectCollect(Artisan::call('stapleport:reconcile', $one + ['--operator' => 'staging']) === 0, 'Retry failed');
+                }
             } elseif ($case === 'disabled') {
                 config(['stapleport.test_invoices' => false]);
             } elseif ($case === 'expired' || $case === 'late') {
@@ -292,9 +339,9 @@ try {
             $result = collectStatus($status);
         }
         $expected = match ($case) {
-            'real', 'paid', 'registered', 'unavailable', 'unverified', 'rollback', 'mismatch' => 'paid',
+            'real', 'paid', 'registered', 'unavailable', 'unverified', 'rollback', 'mismatch', 'historical' => 'paid',
             'late' => 'review',
-            'disabled' => 'test_received',
+            'disabled', 'historical-test' => 'test_received',
             'cancelled', 'modified', 'switched', 'overpaid' => 'review',
             default => $case,
         };

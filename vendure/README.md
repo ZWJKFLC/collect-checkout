@@ -19,7 +19,7 @@ npm pack
 From the Vendure project, install the resulting tarball.
 
 ```sh
-npm install /path/to/vendure-plugin-stapleport-collect-0.1.1.tgz
+npm install /path/to/vendure-plugin-stapleport-collect-0.1.2.tgz
 ```
 
 Add the plugin to the shared Vendure configuration used by the API and worker.
@@ -32,11 +32,11 @@ export const plugins = [
 ]
 ```
 
-Keep existing plugins in the array. Generate, review and apply a Vendure migration to add the `stapleport_collect_quote` table before accepting orders. The entity stores a unique order reference and its price snapshot. Back it up with the store. Use a PostgreSQL pool with spare connections and a finite checkout timeout. The plugin commits a quote independently of the checkout transaction so a failed response can be retried at the same price.
+Keep existing plugins in the array. Generate, review and apply a Vendure migration to add the `stapleport_collect_quote` table before accepting orders. The entity stores a unique order reference and its price snapshot. Back it up with the store. Use a PostgreSQL pool with spare connections and a finite checkout timeout. The plugin commits a quote independently of the checkout transaction so the original terms can be checked after a timeout.
 
 ## Configure a test store
 
-Run the self-hosted Stapleport EPay gateway with its Collect SDK separately. Use its own public treasury address and durable database. For EUR, the same gateway origin must also expose `GET /fx/eur`. The base 0.1.1 EPay package alone lacks that route. Set these server-side variables identically on the gateway and Vendure.
+Run the self-hosted Stapleport EPay gateway with its Collect SDK separately. Use its own public treasury address and durable database. For EUR, the same gateway origin must also expose `GET /fx/eur`. The base 0.1.2 EPay package alone lacks that route. Set these server-side variables identically on the gateway and Vendure.
 
 | Variable | Test setting |
 | --- | --- |
@@ -47,7 +47,7 @@ Run the self-hosted Stapleport EPay gateway with its Collect SDK separately. Use
 | `EPAY_NOTIFY_URL` | `https://store.example.org/stapleport-collect/notify` |
 | `EPAY_RETURN_URL` | `https://store.example.org/stapleport-collect/return` |
 
-Set `EPAY_CHECKOUT_URL` on the gateway to the exact `EPAY_NOTIFY_URL` above. Use Vendure plugin 0.1.1 with EPay 0.1.1 and [interactive checkout 1.0.1](../checkout/README.md). Older gateways can still create invoices but cannot check the current Vendure order. Upgrade all three and configure the endpoint for protection against a stale payment link.
+Set `EPAY_CHECKOUT_URL` on the gateway to the exact `EPAY_NOTIFY_URL` above. Use Vendure plugin 0.1.2 with EPay 0.1.2 and [interactive checkout](../checkout/README.md). Older gateways can still create invoices but cannot check the current Vendure order. Upgrade all three and configure the endpoint for protection against a stale payment link.
 
 Forward signed form POSTs with `X-Collect-Checkout: 1` to the notification URL. The check validates the payment method, channel, quote, invoice IDs, order state and full total without settling. Try a cancellation and a changed total in staging and confirm the checkout hides payment details on refresh. Existing GET notifications and the browser return route keep their original roles.
 
@@ -81,8 +81,18 @@ Find the payment with method `stapleport-collect` and state `CollectPending`. Sh
 
 - USD uses 1 USDT per USD. A USD 12.05 order costs 12.05 USDT on BSC.
 - EUR uses the gateway's USD per EUR quote, for example `{"currency":"EUR","usd":"1.1723","date":"2026-12-18"}`. EUR 12.05 costs 14.13 USDT after rounding up to the next cent. The calculation uses integer arithmetic. The initial GET times out after 4.5 seconds. Invalid, future or older-than-four-calendar-day UTC quotes block creation.
-- `public.price` holds `currency`, `cents`, `usdCents`, `rate` and `date`. `public.amount` is the exact token amount as a decimal string. A committed quote binds the order code, original currency, original cents and converted cents. Retries and notifications reuse it. Changed totals require reconciliation and a new order.
+- `public.price` holds `currency`, `cents`, `usdCents`, `rate` and `date`. `public.amount` is the exact token amount as a decimal string. Each attempt has its own committed quote with the order currency, original cents and converted cents. Issued invoices retain the original quote through settlement. Changed totals require reconciliation and a new order.
 - Account for stablecoin price risk, network fees and Collect settlement costs separately. Payment verification measures receipt at the invoice address. Treasury settlement happens separately.
+
+## Upgrade and recover an unpaid invoice
+
+Pause new Collect payments, back up both databases, and keep the gateway identity and outstanding references. Upgrade API and worker together. The 0.1.1 quote table needs no schema change. On a staging order, try the existing link, a changed total, an expired attempt and the other payment methods before reopening.
+
+After a timeout with no local payment, retry the same order. The plugin sends a signed lookup by merchant reference first. An issued pending invoice keeps its original trade and price. If the gateway explicitly confirms the reference was never created, a stale EUR rate can be refreshed. Always show the latest amount, exchange rate and date and ask the buyer to confirm before redirecting.
+
+For a buyer who has **never sent funds** and sees an expired invoice, offer a separate retry action on the same order. Call the same mutation with `metadata: { retryExpired: true }`. The server locks the order, checks the original invoice and requires EPay 0.1.2 to return status 0, `collect_status=expired` and `collect_retryable=true`. Only then can the plugin cancel the old payment and use a new reference. Show the new total and quote before continuing. Keep the old payment for late transfers. Never retry automatically on refresh or bypass this check by cancelling a local payment.
+
+EPay 0.1.1 remains compatible for normal creation and settlement. It cannot prove absence or safe expiry. If the customer sent funds, a lookup is inconclusive or the gateway lacks these checks, stop and reconcile the original payment manually.
 
 ## Settlement and operations
 
@@ -96,7 +106,7 @@ There are no automatic refunds, voids, expiry cleanup or partial payments. Recon
 
 ## Verify locally
 
-`npm test` boots a real Vendure test application on loopback port 17362 with SQL.js and a simulated gateway. To exercise an unpacked Stapleport EPay 0.1.1 gateway on loopback port 17363, set `COLLECT_EPAY_DIR` to its absolute directory. Keep its SDK dependencies installed. The tests simulate the Collect SDK, FX response and notification transport. They use no real assets.
+`npm test` boots a real Vendure test application on loopback port 17362 with SQL.js and a simulated gateway. To exercise an unpacked Stapleport EPay 0.1.1 or 0.1.2 gateway on loopback port 17363, set `COLLECT_EPAY_DIR` to its absolute directory. Keep its SDK dependencies installed. The tests simulate the Collect SDK, FX response and notification transport. They use no real assets.
 
 ```sh
 COLLECT_EPAY_DIR=/path/to/Stapleport_EPay npm test

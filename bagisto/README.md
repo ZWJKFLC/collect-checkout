@@ -2,13 +2,15 @@
 
 Independent extension for standard one-page checkout. Bagisto creates the order, renders checkout, checks finalized chain data and issues invoices. The store needs a trusted HTTPS JSON-RPC endpoint. No hosted checkout, SP account, API key, private key, external SDK, Node runtime or webhook is required. Sponsorship is optional and off by default.
 
-## Upgrade to 0.1.1
+## Upgrade to 0.1.2
 
 For stores already using direct checkout, back up the store and database, including `stapleport_payments`. Keep the original network, treasury and order records. Finish any open EPay orders on the old installation before switching to direct checkout.
 
 Replace the files in `packages/Stapleport/Collect`. From the Bagisto root, run `composer reinstall stapleport/bagisto-collect` if Composer copied the package into vendor. For a symlinked installation the updated files are already in place. Run `composer dump-autoload` and `php artisan view:clear`. Refresh any long-running PHP workers using the store’s normal deployment process. No new migration is required for this patch. Leave other payment methods enabled. Ask buyers to reload old checkout tabs.
 
 Checkout now rechecks the order before copying or submitting a transfer. A partial receipt hides payment instructions. A positive reading that fails final verification can leave the order in `confirming` even if the next reading is zero. Keep reconciliation running. Only a verified exact total can issue an invoice. Check any unresolved transfer with the single-reference command below and compare it with the buyer’s transaction before taking action. Never ask for a second transfer while a payment is unresolved.
+
+The wallet switches to the payment network before authorizing the account. If the account or chain changes during order verification, reconnect and check the original order. A timeout or possible transaction hash keeps the page locked. Check the wallet and store before taking further action. Do not clear payment storage to force another attempt. Browser wallet submission requires Web Locks and browser storage. On browsers without Web Locks use one page for a manual transfer. Locks do not coordinate different devices or browser profiles.
 
 ## Five-minute review setup
 
@@ -46,6 +48,22 @@ Pending orders reserve stock even in a test store. Before canceling an abandoned
 If funds arrive after cancellation, stop fulfillment and run the single-reference check below. Compare the chain, amount, invoice history and unswept balance. Bagisto cannot reopen a canceled order. Arrange a verified manual refund, or, if the buyer still wants the goods, check stock and use **Sales → Orders → Create Order**. Record the existing payment against the new order only once and cross-reference both orders. Do not ask the buyer to pay again. A sweep transfers funds to the treasury and does not refund the buyer.
 
 See the [Bagisto maintainer's guidance](https://github.com/bagisto/bagisto/discussions/11689#discussioncomment-20588656) and [earlier inventory checks](../VERIFICATION.md#bagisto-inventory-and-replay).
+
+## Checking orders after disabling or changing Collect
+
+Use the store console before changing the network or treasury. The following commands also work while checkout is disabled. Keep their output private. Substitute your last order ID, checkout reference and staff ID.
+
+```sh
+php artisan stapleport:reconcile --history --limit=25
+php artisan stapleport:reconcile --history --after=123 --limit=25
+php artisan stapleport:reconcile REFERENCE --inspect --operator=staff42
+```
+
+History lists the last scheduled check time in Unix seconds, the recorded amount in base units and why a direct payment is pending or needs review. It makes no network requests. Zero check time means no completed scan. A scheduled scan warns about other configurations instead of treating them as current.
+
+Inspection verifies the original network, treasury, token, contract, address and block history. For the configured network it uses the configured RPC. For another network it uses the built-in HTTPS endpoint for that chain. It can put an order on hold when funds appear. It cannot issue an invoice, change the payment method, release inventory or move funds. The Laravel log records the operator label, operation and reference digest. Successful checks include the order ID, state and observed amount. Protect log access and use distinct operator labels.
+
+Compare the result with the buyer's transaction and **Sales → Orders**. Keep changed, canceled, expired or ambiguous orders under manual review. For an eligible pending payment, verify the original settings, restore them in the correct store and clear the config cache. Run `php artisan stapleport:reconcile REFERENCE --operator=staff42` once, then verify the invoice and transaction. This command can invoice a matching order. Resolve payments under newer settings before changing configuration again. Never enable test invoicing in a real store.
 
 ## Reconciliation and gas
 

@@ -32,7 +32,7 @@ const [handler] = service.server.listeners('request')
 service.server.off('request', handler)
 service.server.on('request', (req, res) => {
   if (req.method === 'GET' && req.url === '/fx/eur') {
-    return res.end(JSON.stringify({currency: 'EUR', usd: '1.1723', date: '2026-12-18'}))
+    return res.end(JSON.stringify({currency: 'EUR', usd: '1.1723', date: new Date().toISOString().slice(0, 10)}))
   }
   return handler.call(service.server, req, res)
 })

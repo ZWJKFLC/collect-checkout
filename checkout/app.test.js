@@ -14,7 +14,18 @@ const pending={state:'pending',legacy:false,invoice}
 const from='0x'+'1'.repeat(40)
 const hash='0x'+'c'.repeat(64)
 
-async function load(responses, storage=new Map(), error) {
+function browserLocks(){
+  let active=false
+  return {async request(key,options,fn){
+    assert.equal(key,'collect:sent:'+id)
+    assert.equal(options.ifAvailable,true)
+    if (active) return fn(null)
+    active=true
+    try { return await fn({}) }
+    finally { active=false }
+  }}
+}
+async function load(responses, storage=new Map(), error, locks=browserLocks()) {
   const nodes={}, events={}, intervals={}
   const element=name=>nodes[name]??={
     hasAttribute(key){return key in this},
@@ -35,21 +46,22 @@ async function load(responses, storage=new Map(), error) {
   }}
   const document={documentElement:{},getElementById:element,querySelectorAll:()=>[],addEventListener:window.addEventListener}
   const localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}
-  const navigator={language:'en',clipboard:{writeText:async()=>calls.push('copy')}}
+  const navigator={language:'en',locks,clipboard:{writeText:async()=>calls.push('copy')}}
   runInNewContext(code,{
     window,document,localStorage,navigator,crypto,URL,AbortSignal,location:{pathname:'/pay/'+id},
     require:m=>m==='qrcode'?{toDataURL:async()=>'mock-qr'}:require(m),
     setTimeout:()=>{},setInterval:(fn,ms)=>{intervals[ms]=fn},
     async fetch(path) {
       assert.equal(path,'/status/'+id)
-      const result=responses.shift()
+      const next=responses.shift()
+      const result=typeof next==='function'?next(window):next
       if (!result) throw Error('Unavailable')
       return Response.json(result)
     }
   })
   const flush=()=>new Promise(resolve=>setImmediate(resolve))
   await flush()
-  return {nodes,calls,storage,async poll(){intervals[5000]();await flush()}}
+  return {nodes,calls,storage,window,async poll(){intervals[5000]();await flush()}}
 }
 function hidden(nodes) {
   assert.equal(nodes.active.hidden,true)
@@ -96,10 +108,74 @@ test('legacy mode warns, then a wallet timeout or successful submission survives
 })
 
 test('an explicit wallet rejection releases its own attempt',async()=>{
-  const a=await load([pending,pending,pending],new Map(),{code:4001})
+  const a=await load([pending,pending,pending,pending],new Map(),{code:4001})
   await a.nodes.connect.onclick()
   await a.nodes.send.onclick()
   assert.equal(a.calls.includes('eth_sendTransaction'),true)
   assert.equal(a.storage.size,0)
   assert.equal(a.nodes.active.hidden,false)
+})
+
+test('account, provider or network changes on final check do not reserve the invoice',async()=>{
+  for(const key of ['eth_accounts','eth_chainId','provider']){
+    const change=window=>{
+      const wallet=window.ethereum
+      const call=wallet.request
+      if (key==='provider') window.ethereum={request:call}
+      else wallet.request=req=>req.method===key?(key==='eth_accounts'?[invoice.address]:'0x1'):call(req)
+      return pending
+    }
+    const a=await load([pending,pending,change,pending])
+    await a.nodes.connect.onclick()
+    await a.nodes.send.onclick()
+    assert.equal(a.storage.size,0)
+    assert.equal(a.calls.includes('eth_sendTransaction'),false)
+    assert.equal(a.nodes.active.hidden,false)
+    assert.equal(a.nodes.send.hidden,true)
+  }
+})
+
+test('rejection checks the shop again and cannot clear uncertain broadcasts or foreign attempts',async()=>{
+  const a=await load([pending,pending,pending,{state:'review'}],new Map(),{code:4001})
+  await a.nodes.connect.onclick()
+  await a.nodes.send.onclick()
+  hidden(a.nodes)
+  for(const error of [{code:4001,transactionHash:hash},{code:4001,data:{transactionHash:hash}},{code:4001,message:hash}]){
+    const b=await load([pending,pending,pending],new Map(),error)
+    await b.nodes.connect.onclick()
+    await b.nodes.send.onclick()
+    assert.equal(b.storage.size,1)
+    hidden((await load([pending],b.storage)).nodes)
+  }
+  const c=await load([pending,pending,pending,pending])
+  const call=c.window.ethereum.request
+  c.window.ethereum.request=req=>{
+    if (req.method!=='eth_sendTransaction') return call(req)
+    c.storage.set('collect:sent:'+id,hash)
+    throw {code:4001}
+  }
+  await c.nodes.connect.onclick()
+  await c.nodes.send.onclick()
+  assert.equal(c.storage.get('collect:sent:'+id),hash)
+  hidden(c.nodes)
+})
+
+test('two tabs and repeated clicks result in one request and shared protection',async()=>{
+  const locks=browserLocks(),storage=new Map()
+  const pages=await Promise.all([1,2].map(()=>load([pending,pending,pending],storage,null,locks)))
+  await Promise.all(pages.map(a=>a.nodes.connect.onclick()))
+  await Promise.all([...pages,pages[0]].map(a=>a.nodes.send.onclick()))
+  assert.equal(pages.flatMap(a=>a.calls).filter(method=>method==='eth_sendTransaction').length,1)
+  assert.equal(storage.get('collect:sent:'+id),hash)
+  hidden((await load([pending],storage)).nodes)
+})
+
+test('without cross-page locks, manual checkout remains available but wallet submission is blocked',async()=>{
+  const a=await load([pending,pending,pending],new Map(),undefined,null)
+  assert.equal(a.nodes.connect.hidden,true)
+  await a.nodes.send.onclick()
+  assert.equal(a.calls.includes('eth_sendTransaction'),false)
+  assert.equal(a.nodes.active.hidden,false)
+  await a.nodes.copy.onclick()
+  assert.deepEqual(a.calls,['copy'])
 })
