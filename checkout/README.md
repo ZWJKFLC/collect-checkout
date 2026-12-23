@@ -1,15 +1,26 @@
-# Interactive checkout for Collect EPay 0.1.0
+# Interactive checkout 1.0.1 for Collect EPay 0.1.1
 
 [Try the standalone test page](https://zwjkflc.github.io/collect-checkout/). It uses a sample order, Frankfurter for an ECB reference rate, the Collect API, SP RPC and the free faucet. Buyer addresses and transactions are public. It does not contact your store. Only the test build belongs on Pages.
 
+## Upgrade and compatibility
+
+1. Back up the gateway database together with its WAL, using a consistent snapshot. Keep the existing order history and merchant settings. Reconcile any earlier transfers before reopening unpaid invoices. A new database cannot recover payment history.
+2. Update the store adapter first. Set `EPAY_CHECKOUT_URL` **on the gateway** to the exact HTTPS URL in your adapter guide. [Vendure](../vendure/README.md) and [pretix](../pretix/README.md) 0.1.1 accept signed POST checks at their existing notification URL. Other adapters can have a separate path. Ensure the proxy forwards the form body and `X-Collect-Checkout` header. The gateway binds this endpoint to its database.
+3. Install EPay 0.1.1 with the matching SDK and rebuild this checkout. Use the commands below in staging before replacing the running entry point. Keep only one gateway process per database. The 0.1.0 gateway lacks the verification API and the interactive page will display an upgrade message. Other store payment methods have no dependency on these settings.
+4. Cancel a disposable order in the store while its payment page is open. Confirm that the next refresh hides the amount, QR, address and wallet actions. Also check a changed total and a store timeout. A timeout pauses payment until verification recovers. A blocked order requires review.
+
+**Older store adapters only.** With EPay 0.1.1, a store that cannot answer signed checks can temporarily leave `EPAY_CHECKOUT_URL` unset and set `EPAY_ALLOW_LEGACY_CHECKOUT=1`. The interactive page warns buyers that the store cannot verify the order. Check cancellation, replacement and amount changes manually. Expiry and recorded payment activity still block repeat payment. This option cannot override an unavailable configured endpoint or enable an old gateway. Remove the flag and configure the endpoint as soon as the adapter supports it.
+
+The gateway checks both payment activity and the signed store response before revealing a pending invoice. The browser checks again when copying or paying and periodically while visible. Once payment activity is observed, a later zero balance or service error keeps the payment controls hidden. If wallet submission times out, contact the store before retrying. A copied address or an already opened wallet prompt can still be used after cancellation. Verify the current order and amount before signing.
+
 ## Run on an isolated merchant gateway
 
-1. Obtain [Collect EPay 0.1.0](https://collect.stapleport.com/downloads/stapleport-collect-epay-0.1.0.zip). The archive used for testing had SHA-256 `000b6310d5a4b58f236b13dfcb5110e860e0eff0ac223f8729d4f3138712a261`. Keep the extracted Stapleport_EPay and Stapleport_Collect_SDK directories together. This add-on depends on this version's routing and database schema.
+1. Obtain [Collect EPay 0.1.1](https://github.com/ZWJKFLC/collect-downloads/releases/download/2026-12-23/stapleport-collect-epay-0.1.1.zip). The archive used for testing had SHA-256 `1fe5a7f6a360634e302bab5e9b2cec06691f04f021612777b089646bdc922aed`. Keep the extracted Stapleport_EPay and Stapleport_Collect_SDK directories together. This add-on depends on this version's routing and database schema.
 2. Follow the gateway's configuration instructions with a dedicated test database, absolute file paths and Stapleport Testnet credentials. Keep secret settings outside the web root. Never supply a wallet key. Use Node.js 24 and run the commands below from this checkout directory. Start only one process per gateway database. The last command replaces the gateway's usual server.js entry point.
 
 ```sh
 npm ci --ignore-scripts
-npm test
+EPAY_DIR=/absolute/path/to/Stapleport_EPay npm test
 npm run build
 EPAY_DIR=/absolute/path/to/Stapleport_EPay node server.mjs
 ```

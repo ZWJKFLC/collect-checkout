@@ -151,32 +151,18 @@ class Gateway:
         )
         return data
 
-    def verify(self, fields):
-        require(self.network == "bsc")
-        require(
-            set(fields)
-            == {
-                "pid",
-                "out_trade_no",
-                "trade_no",
-                "name",
-                "type",
-                "money",
-                "trade_status",
-                "sign_type",
-                "sign",
-            }
-        )
-        matches(
-            fields,
-            {
-                "pid": self.pid,
-                "type": "usdt",
-                "name": "pretix tickets",
-                "sign_type": "MD5",
-                "trade_status": "TRADE_SUCCESS",
-            },
-        )
+    def verify(self, fields, *, checkout=False):
+        require(checkout or self.network == "bsc")
+        expected = {
+            "pid": self.pid,
+            "type": self.asset,
+            "sign_type": "MD5",
+            "trade_status": "CHECKOUT" if checkout else "TRADE_SUCCESS",
+        }
+        if not checkout:
+            expected["name"] = "pretix tickets"
+        require(set(fields) == set(expected) | {"out_trade_no", "trade_no", "money", "sign"})
+        matches(fields, expected)
         require(re.fullmatch(r"[a-f0-9]{32}", fields["sign"]))
         require(hmac.compare_digest(fields["sign"], sign(fields, self.key)))
 

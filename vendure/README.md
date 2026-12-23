@@ -19,7 +19,7 @@ npm pack
 From the Vendure project, install the resulting tarball.
 
 ```sh
-npm install /path/to/vendure-plugin-stapleport-collect-0.1.0.tgz
+npm install /path/to/vendure-plugin-stapleport-collect-0.1.1.tgz
 ```
 
 Add the plugin to the shared Vendure configuration used by the API and worker.
@@ -36,7 +36,7 @@ Keep existing plugins in the array. Generate, review and apply a Vendure migrati
 
 ## Configure a test store
 
-Run the self-hosted Stapleport EPay gateway with its Collect SDK separately. Use its own public treasury address and durable database. For EUR, the same gateway origin must also expose `GET /fx/eur`. The base 0.1.0 EPay package alone lacks that route. Set these server-side variables identically on the gateway and Vendure.
+Run the self-hosted Stapleport EPay gateway with its Collect SDK separately. Use its own public treasury address and durable database. For EUR, the same gateway origin must also expose `GET /fx/eur`. The base 0.1.1 EPay package alone lacks that route. Set these server-side variables identically on the gateway and Vendure.
 
 | Variable | Test setting |
 | --- | --- |
@@ -46,6 +46,10 @@ Run the self-hosted Stapleport EPay gateway with its Collect SDK separately. Use
 | `EPAY_KEY` | Generate 32 random bytes and encode them as hex. Use a secret manager. |
 | `EPAY_NOTIFY_URL` | `https://store.example.org/stapleport-collect/notify` |
 | `EPAY_RETURN_URL` | `https://store.example.org/stapleport-collect/return` |
+
+Set `EPAY_CHECKOUT_URL` on the gateway to the exact `EPAY_NOTIFY_URL` above. Use Vendure plugin 0.1.1 with EPay 0.1.1 and [interactive checkout 1.0.1](../checkout/README.md). Older gateways can still create invoices but cannot check the current Vendure order. Upgrade all three and configure the endpoint for protection against a stale payment link.
+
+Forward signed form POSTs with `X-Collect-Checkout: 1` to the notification URL. The check validates the payment method, channel, quote, invoice IDs, order state and full total without settling. Try a cancellation and a changed total in staging and confirm the checkout hides payment details on refresh. Existing GET notifications and the browser return route keep their original roles.
 
 Use canonical HTTPS endpoints on port 443. Omit the trailing slash from the gateway origin. The two store URLs must reach the plugin by GET without redirects. Route any reverse proxy prefixes accordingly. Configure trusted proxies correctly so Vendure receives the shopper IP. EPay receives this IP and an opaque order reference. Disable caching and redact paths, query strings, bodies and private checkout links from logs, analytics and error reports. Restrict access to the secrets and databases. Keep gateway credentials out of the Admin UI and storefront.
 
@@ -92,7 +96,7 @@ There are no automatic refunds, voids, expiry cleanup or partial payments. Recon
 
 ## Verify locally
 
-`npm test` boots a real Vendure test application on loopback port 17362 with SQL.js and a simulated gateway. To exercise an unpacked Stapleport EPay 0.1.0 gateway on loopback port 17363, set `COLLECT_EPAY_DIR` to its absolute directory. Keep its SDK dependencies installed. The tests simulate the Collect SDK, FX response and notification transport. They use no real assets.
+`npm test` boots a real Vendure test application on loopback port 17362 with SQL.js and a simulated gateway. To exercise an unpacked Stapleport EPay 0.1.1 gateway on loopback port 17363, set `COLLECT_EPAY_DIR` to its absolute directory. Keep its SDK dependencies installed. The tests simulate the Collect SDK, FX response and notification transport. They use no real assets.
 
 ```sh
 COLLECT_EPAY_DIR=/path/to/Stapleport_EPay npm test

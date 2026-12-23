@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1 (2026-12-23)
+
+- Add a signed read-only POST order check at the notification URL for Collect EPay 0.1.1.
+- Block stale checkout links after a change of channel, method, payment state, total or currency.
+- Cover disabled payment methods, canceled orders and repeat settlement in the Vendure integration test.
+
 ## 0.1.0 (2026-12-19)
 
 - Add hosted Stapleport Collect checkout for USD and EUR orders in Vendure 3.9.

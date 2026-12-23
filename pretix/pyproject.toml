@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pretix-stapleport"
-version = "0.1.0"
+version = "0.1.1"
 description = "Unofficial Stapleport Collect payment provider for self-hosted pretix"
 readme = "README.md"
 license = "AGPL-3.0-only"

@@ -14,7 +14,7 @@ An unofficial, experimental payment provider for **self-hosted pretix**. It is m
 ## Price and reservation
 
 * Only USD and EUR events are supported. One USD is quoted as one USDT in live mode or one test USDSP in test mode. The merchant assumes the exchange risk.
-* For EUR, expose `GET /fx/eur` on the gateway's HTTPS origin. This additional route is required alongside EPay 0.1.0 for EUR events. Return HTTP 200 with JSON such as `{"currency":"EUR","usd":"1.1723","date":"2026-12-18"}`. The endpoint operator is responsible for the source and freshness of the rate. Return an error if no current quote is available.
+* For EUR, expose `GET /fx/eur` on the gateway's HTTPS origin. This additional route is required alongside EPay 0.1.1 for EUR events. Return HTTP 200 with JSON such as `{"currency":"EUR","usd":"1.1723","date":"2026-12-18"}`. The endpoint operator is responsible for the source and freshness of the rate. Return an error if no current quote is available.
 * The first payment attempt multiplies the EUR total by the decimal USD-per-EUR rate and rounds up to a whole cent. For example, 12.50 EUR at 1.1723 costs 14.66 USDT. The gateway shows the amount to pay. Check it before transferring. A timeout or invalid quote prevents checkout. The original amount and currency, rate, date, converted amount and merchant reference are stored on the pretix payment before submitting it. Retries of the same payment reuse those terms. A new payment can have a different quote.
 * Standard pretix quotas already include unexpired cart reservations. Pending and paid orders also count toward quotas. The plugin opens checkout after order creation and leaves inventory and expiry to pretix. An unpaid or test order may reserve tickets until pretix expires or cancels it. Check the event's payment deadlines and scheduled expiry jobs. An expired gateway invoice alone does not release tickets.
 
@@ -22,7 +22,7 @@ An unofficial, experimental payment provider for **self-hosted pretix**. It is m
 
 Tested with Python 3.12, Django 5.2 and pretix 2026.10.2. Use a separate test installation first. Use PostgreSQL for production row locking.
 
-1. Download [Stapleport Collect EPay 0.1.0](https://collect.stapleport.com/downloads/stapleport-collect-epay-0.1.0.zip) separately. Follow the included `Stapleport_EPay/README.md` with Node.js 24. Keep the SDK next to the gateway. Use one process per persistent SQLite database, back up the database and WAL consistently and protect them outside the web root. Set `EPAY_DB` to its absolute path and `EPAY_TREASURY` to a public address. Never supply a wallet key or recovery phrase. Keep `EPAY_ALLOW_GET_KEY` unset.
+1. Download [Stapleport Collect EPay 0.1.1](https://github.com/ZWJKFLC/collect-downloads/releases/download/2026-12-23/stapleport-collect-epay-0.1.1.zip) separately. Follow the included `Stapleport_EPay/README.md` with Node.js 24. Keep the SDK next to the gateway. Use one process per persistent SQLite database, back up the database and WAL consistently and protect them outside the web root. Set `EPAY_DB` to its absolute path and `EPAY_TREASURY` to a public address. Never supply a wallet key or recovery phrase. Keep `EPAY_ALLOW_GET_KEY` unset.
 2. Install this package from its root in the same Python environment as pretix and include it in each web and worker deployment.
 
    ```sh
@@ -39,12 +39,17 @@ Tested with Python 3.12, Django 5.2 and pretix 2026.10.2. Use a separate test in
    | `PRETIX_STAPLEPORT_PID` | `EPAY_PID` | Merchant ID of 1–12 digits without a leading zero |
    | `PRETIX_STAPLEPORT_KEY` | `EPAY_KEY` | Same random secret, generated from 32 random bytes encoded as hex |
    | Generated notification URL | `EPAY_NOTIFY_URL` | For example `https://tickets.example.com/_stapleport/notify/` |
+   | Same generated notification URL | `EPAY_CHECKOUT_URL` | For example `https://tickets.example.com/_stapleport/notify/` |
    | Generated return URL | `EPAY_RETURN_URL` | For example `https://tickets.example.com/_stapleport/return/` |
 
 4. Restart pretix web and worker processes. Enable **Stapleport Collect** in the event's plugin settings, then enable the provider in payment settings. Copy the displayed URLs exactly. Use the main pretix site URL, HTTPS on port 443 and publicly resolvable IPv4 for notifications. Configure trusted proxy forwarding so Django sees secure requests. Avoid redirects, disable caching and redact paths, query strings and request bodies in logs and analytics.
 5. Open a test order. Check that the correct network, asset and amount appear and that a test payment never marks the order paid. Before enabling live use, review the integration and verify the deployed TLS, proxy, rate source, notification delivery, concurrency and expiry behavior.
 
 ## Operations
+
+Use pretix provider 0.1.1 with EPay 0.1.1 and [interactive checkout 1.0.1](../checkout/README.md). Older gateways can still create invoices but cannot check the current pretix order. Upgrade all three and configure the gateway's `EPAY_CHECKOUT_URL` for protection against a stale payment link.
+
+Allow signed form POSTs with `X-Collect-Checkout: 1` at the existing notification URL. These checks verify the event, payment provider, saved amount, current order and deadline without issuing tickets. GET notifications still handle settlement. Cancel a disposable pending order or switch its payment method in staging and verify that refreshing the checkout hides the QR and payment controls.
 
 The plugin signs EPay V1 requests using the protocol's legacy MD5 format over verified HTTPS. It sends a random merchant reference with the payment ID, generic ticket description, amount, asset and callback URLs to `/mapi.php`. The client IP field uses a loopback placeholder. The browser return page is informational and cannot confirm an order.
 

@@ -11,8 +11,10 @@ export interface Terms {
     pid: string
 }
 
+export class CollectValidation extends Error {}
+
 export function ensure(value: unknown): asserts value {
-    if (!value) throw new Error('Collect validation failed')
+    if (!value) throw new CollectValidation('Collect validation failed')
 }
 
 function endpoint(value: string) {
@@ -83,23 +85,33 @@ export function gateway(env: NodeJS.ProcessEnv = process.env) {
         return { trade: data.trade_no, url: data.payurl }
     }
 
-    function verify(raw: string) {
-        ensure(network === 'bsc' && raw.length <= 8192)
+    function validate(entries: Iterable<[string, unknown]>, checkout: boolean) {
         const fields: Fields = Object.create(null)
-        const allowed = ['pid','trade_no','out_trade_no','type','money','name','trade_status','sign','sign_type']
-        for (const [k, v] of new URLSearchParams(raw)) {
-            ensure(allowed.includes(k) && !(k in fields) && v && !/[&\x00-\x1f\x7f\ufffd]/.test(v))
+        const allowed = ['pid','trade_no','out_trade_no','type','money','trade_status','sign','sign_type']
+        if (!checkout) allowed.push('name')
+        for (const [k, v] of entries) {
+            ensure(allowed.includes(k) && !(k in fields) && typeof v === 'string' && v && !/[&\x00-\x1f\x7f\ufffd]/.test(v))
             fields[k] = v
         }
         ensure(Object.keys(fields).length === allowed.length && fields.pid === pid && fields.type === type &&
-            fields.trade_status === 'TRADE_SUCCESS' && fields.sign_type === 'MD5' &&
+            fields.trade_status === (checkout ? 'CHECKOUT' : 'TRADE_SUCCESS') && fields.sign_type === 'MD5' &&
             /^[0-9a-f]{32}$/.test(fields.trade_no) && /^vd-[0-9a-f]{40}$/.test(fields.out_trade_no) &&
             /^[0-9a-f]{32}$/.test(fields.sign) &&
             timingSafeEqual(Buffer.from(fields.sign), Buffer.from(signature(fields, key))))
         return fields
     }
 
-    return { network, currency, origin, terms, create, verify, query }
+    function verify(raw: string) {
+        ensure(network === 'bsc' && raw.length <= 8192)
+        return validate(new URLSearchParams(raw), false)
+    }
+
+    function verifyCheckout(body: unknown) {
+        ensure(body && typeof body === 'object' && !Array.isArray(body))
+        return validate(Object.entries(body), true)
+    }
+
+    return { network, currency, origin, terms, create, verify, verifyCheckout, query }
 }
 
 export type Gateway = ReturnType<typeof gateway>

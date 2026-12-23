@@ -68,7 +68,7 @@ function checkDemo(a,o) {
     o.received_base === '0' && o.expect_amount === String(parseUnits(a.amount)) && o.expires_at.ms === a.expiresAt)
   return o.status
 }
-export async function verifyDemo(a) {
+export async function verifyDemo(a, observe=()=>{}) {
   const res = await request(api+'/'+a.id)
   assert(res.success)
   const state = checkDemo(a,res.order)
@@ -76,7 +76,8 @@ export async function verifyDemo(a) {
   assert(['pending','funded','executed'].includes(state))
   const amount = BigInt(res.order.live_received)
   const due = parseUnits(a.amount)
-  if (!amount) return 'pending'
+  if (amount>0n || state!=='pending') observe()
+  if (!amount) return state==='pending'?'pending':'confirming'
   if (amount !== due) return 'review'
   await chain()
   const block = await rpc('eth_getBlockByNumber','finalized',false)
@@ -141,6 +142,7 @@ export async function send(a, wallet, from, protect) {
     {from,to:bscToken,value:'0x0',data:contracts.encodeFunctionData('transfer',[a.address,value])}
   assert(getAddress((await call('eth_accounts'))[0]) === from)
   await protect()
+  assert(getAddress((await call('eth_accounts'))[0]) === from && Date.now()+15000<a.expiresAt)
   assert(await call('eth_chainId') === chainId)
   const hash = await call('eth_sendTransaction',[tx])
   assert(validHash(hash))

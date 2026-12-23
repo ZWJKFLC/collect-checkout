@@ -6,7 +6,7 @@ from datetime import timedelta
 from decimal import Decimal
 from http.client import HTTPConnection
 from pathlib import Path
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import pytest
 from django.utils.timezone import now
@@ -56,6 +56,57 @@ def setup(db, settings, monkeypatch):
 
 def notify(client, params, path="/_stapleport/notify/", secure=True):
     return client.get(path, params, secure=secure, HTTP_HOST="example.com")
+
+
+def probe(client, fields, header="1", suffix=""):
+    return client.post(
+        "/_stapleport/notify/", urlencode(fields) + suffix, secure=True, HTTP_HOST="example.com",
+        content_type="application/x-www-form-urlencoded", HTTP_X_COLLECT_CHECKOUT=header,
+    )
+
+
+def checkout_fields(info):
+    service = gateway()
+    fields = {
+        "pid": service.pid, "trade_no": info["trade"], "out_trade_no": info["reference"],
+        "type": service.asset, "money": info["usd"], "trade_status": "CHECKOUT", "sign_type": "MD5",
+    }
+    return dict(fields, sign=sign(fields, service.key))
+
+
+def test_checkout_probe_is_read_only(pending, client, monkeypatch):
+    payment, success = pending
+    fields = checkout_fields(payment.info_data)
+    monkeypatch.setattr(Gateway, "_post", lambda *args: pytest.fail("Unexpected query"))
+    assert probe(client, fields).content == b"payable"
+    assert probe(client, fields, header="0").status_code == 400
+    assert probe(client, fields, suffix="&pid=153").status_code == 400
+    assert probe(client, dict(fields, sign="1" * 32)).status_code == 400
+    assert probe(client, success).status_code == 400
+    assert notify(client, fields).status_code == 400
+    for change in [{"money": "12.51"}, {"trade_no": "e" * 32}]:
+        changed = dict(fields, **change)
+        changed["sign"] = sign(changed, gateway().key)
+        assert probe(client, changed).content == b"blocked"
+    payment.refresh_from_db()
+    assert payment.state == "pending"
+    for change in [{"total": Decimal("13")}, {"total": payment.amount, "status": Order.STATUS_CANCELED},
+                   {"status": Order.STATUS_PENDING, "expires": now() - timedelta(seconds=1)}]:
+        Order.objects.filter(pk=payment.order_id).update(**change)
+        assert probe(client, fields).content == b"blocked"
+
+
+def test_checkout_replaced_channel(pending, client, monkeypatch):
+    payment, fields_paid = pending
+    monkeypatch.setattr(Gateway, "_post", lambda *args: pytest.fail("Unexpected query"))
+    fields = checkout_fields(payment.info_data)
+    other = payment.order.payments.create(
+        provider="banktransfer", amount=payment.amount, state=OrderPayment.PAYMENT_STATE_PENDING,
+    )
+    assert probe(client, fields).content == b"blocked"
+    assert notify(client, fields_paid).status_code == 400
+    other.refresh_from_db()
+    assert other.provider == "banktransfer" and other.state == "pending"
 
 
 def test_enablement(setup, monkeypatch):
@@ -213,6 +264,8 @@ def test_real_gateway(setup, monkeypatch, client, network, currency):
             payment.refresh_from_db()
             assert url in provider.payment_pending_render(None, payment)
             assert provider.execute_payment(None, payment) == url
+            check = checkout_fields(payment.info_data)
+            assert probe(client, check).content == b"payable"
             process.stdin.write("tick\n")
             process.stdin.flush()
             callback = json.loads(process.stdout.readline())
@@ -242,6 +295,7 @@ def test_real_gateway(setup, monkeypatch, client, network, currency):
                 payment.order.refresh_from_db()
                 assert payment.state == "confirmed"
                 assert payment.order.status == Order.STATUS_PAID
+                assert probe(client, check).content == b"blocked"
             else:
                 assert callback is None
                 assert result["collect_status"] == "test_paid" and result["status"] == 0

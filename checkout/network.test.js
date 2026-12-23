@@ -10,7 +10,7 @@ const hash='0x'+'a'.repeat(64)
 function provider(){
   return {chain:'0x38',added:false,protected:false,async request({method,params}){
     if(method==='eth_chainId') return this.chain
-    if(method==='eth_accounts') return [from]
+    if(method==='eth_accounts') return [this.account || from]
     if(method==='wallet_switchEthereumChain'){
       if(!this.added) throw {code:4902}
       this.chain=params[0].chainId
@@ -45,6 +45,13 @@ test('refuse a chain change during checkout',async()=>{
   const w=provider()
   await assert.rejects(send(sp,w,from,()=>{w.protected=true;w.chain='0x38'}),/Verification failed/)
   assert.equal(w.tx,undefined)
+})
+test('refuse changed accounts, expired invoices and preflight errors before wallet submission',async()=>{
+  for (const change of [(a,w)=>{w.account=sp.address},a=>{a.expiresAt=Date.now()+5000},()=>{throw Error('blocked')}]) {
+    const w=provider(),a={...bsc}
+    await assert.rejects(send(a,w,from,()=>{w.protected=true;change(a,w)}),/Verification failed|blocked/)
+    assert.equal(w.tx,undefined)
+  }
 })
 test('BSC uses a fixed token transfer with no native value',async()=>{
   const w=provider()

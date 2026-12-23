@@ -8,6 +8,8 @@ const put = (id,text) => { $(id).textContent = text }
 let zh = navigator.language.startsWith('zh')
 const t = (en,cn) => zh ? cn : en
 let a, account, busy=false, polling=false, submitted=false, state='loading', rate='', price='', issue=''
+let qr='',legacy=false,observed=false,chainId=0,freshUntil=0
+let ownAttempt
 const statusPath = location.pathname.replace('/pay/','/status/')
 const lock = ()=>'collect:sent:'+a.id
 function link(el,hash) {
@@ -18,23 +20,29 @@ function link(el,hash) {
 function remaining() {
   if (!a) return
   const s=Math.max(0,Math.ceil((a.expiresAt-Date.now())/1000))
-  put('time',['pending','confirming','unavailable'].includes(state) ? [Math.floor(s/60),s%60].map(v=>String(v).padStart(2,'0')).join(':') : '')
-  if (!s && state==='pending') { state='expired'; draw() }
+  put('time',state==='pending' ? [Math.floor(s/60),s%60].map(v=>String(v).padStart(2,'0')).join(':') : '')
+  if (state==='pending' && (s<=15 || (!busy && Date.now()>=freshUntil))) {
+    state=s<=15?'expired':'unavailable'
+    draw()
+  }
 }
 function draw() {
-  const test = DEMO || !a || isTest(a)
-  const active = !!a && state==='pending' && !submitted
+  const test = DEMO || chainId===78756
+  const active = !!a && state==='pending' && !submitted && !busy && !document.hidden && Date.now()<freshUntil && Date.now()+15000<a.expiresAt
   document.documentElement.lang=zh?'zh':'en'
   put('language',zh?'English':'中文')
-  put('network',!a && !DEMO?'Collect':test?'Stapleport Testnet · 78756':'BNB Smart Chain Mainnet · 56')
+  put('network',!chainId && !DEMO?'Collect':test?'Stapleport Testnet · 78756':'BNB Smart Chain Mainnet · 56')
   put('title',DEMO?t('Sample order · €9.90','体验订单 · €9.90'):t('Order total','订单金额'))
-  put('total',a?a.amount+' '+a.symbol:price?price+' USDSP':'…')
+  put('total',active?a.amount+' '+a.symbol:!a && price?price+' USDSP':'')
   put('rate',rate)
-  put('note',test?t('Only free test coins. No delivery or real purchase.','只使用免费测试币，不会实际购买或发货。'):t('Real payment. Send only USDT on BSC. Keep BNB for gas.','正式付款。只接受 BSC 上的 USDT，保留 BNB 支付手续费。'))
+  const notice=test?t('Only free test coins. No delivery or real purchase.','只使用免费测试币，不会实际购买或发货。'):active?t('Real payment. Send only USDT on BSC. Keep BNB for gas.','正式付款。只接受 BSC 上的 USDT，保留 BNB 支付手续费。'):''
+  put('note',active && legacy ? t('The shop cannot confirm this order. Verify it with the shop before paying. ','商城未开放订单复核，请先联系商户确认订单有效。')+notice:notice)
   const labels = {
     loading:t('Checking…','正在核对…'), ready:t('Ready to try','可以开始体验'),pending:submitted?t('Sent or awaiting signature. Do not resend.','已发起付款或等待签名，请勿重复付款。'):t('Waiting for payment · checking automatically','等待付款 · 自动验款中'),
     test_paid:t('Test payment confirmed','测试已到账'), paid:t('Payment confirmed','已确认收款'),
-    review:t('Needs review. Do not pay again.','待核对，请勿再次付款。'),confirming:t('Waiting for confirmation','等待链上确认'),
+    review:t('Needs review. Do not pay again.','待核对，请勿再次付款。'),confirming:t('Waiting for confirmation. Do not pay again.','等待链上确认，请勿再次付款。'),
+    upgrade:t('Payments paused. The shop must upgrade the gateway.','已暂停付款，请联系商户升级网关。'),
+    unconfigured:t('Payments paused. The shop must enable order checks.','已暂停付款，请联系商户开启订单复核。'),
     expired:t('Payment window closed','支付已过期'),unavailable:t('Verification unavailable. Do not pay.','暂时无法验款，请勿支付。')
   }
   put('state',labels[state])
@@ -43,6 +51,14 @@ function draw() {
   put('start',state==='unavailable'?t('Retry','重试'):t('Create test order','创建测试订单'))
   show('welcome',DEMO && !a)
   show('active',active)
+  put('address',active?a.address:'')
+  if (active) {
+    if (!$('qr').hasAttribute('src')) $('qr').src=qr
+    $('scan').href=explorer(a)+'/address/'+a.address
+  } else {
+    $('qr').removeAttribute('src')
+    $('scan').removeAttribute('href')
+  }
   show('auto',active && test && Number(a.amount)<100)
   put('auto',t('Pay with free coins · no wallet','免钱包支付测试币'))
   put('connect',account?account.slice(0,6)+'…'+account.slice(-4):t('Connect wallet','连接钱包'))
@@ -81,40 +97,73 @@ async function quote() {
 async function mount(invoice) {
   validate(invoice)
   if (DEMO) assert(isTest(invoice))
-  const src=await QRCode.toDataURL(invoice.address,{margin:4,width:296})
+  qr=await QRCode.toDataURL(invoice.address,{margin:4,width:296})
   a=invoice
-  $('qr').src=src
-  put('address',a.address)
-  $('scan').href=explorer(a)+'/address/'+a.address
+  chainId=a.chainId
   const saved=localStorage.getItem(lock())
   submitted=!!saved
   link('receipt',saved)
 }
 async function check() {
-  if (DEMO) return verifyDemo(a)
+  if (DEMO) {
+    const status=await verifyDemo(a,()=>{observed=true})
+    return observed && status==='pending'?'confirming':status
+  }
   assert(/^\/status\/[a-f0-9]{32}$/.test(statusPath))
   const data=await request(statusPath)
-  if (!a) await mount(data.invoice)
-  assert(JSON.stringify(a)===JSON.stringify(data.invoice))
-  if (data.state==='paid' && data.back && !isTest(a)) {
+  if (data.state==='pending') {
+    assert(data.invoice.id===statusPath.slice(8) && typeof data.legacy==='boolean')
+    if (!a) await mount(data.invoice)
+    assert(JSON.stringify(a)===JSON.stringify(data.invoice))
+    legacy=data.legacy
+    if (observed) return 'confirming'
+  } else {
+    assert(!data.invoice && ['confirming','paid','test_paid','review','expired','unavailable','upgrade','unconfigured'].includes(data.state))
+    if (data.state==='confirming') observed=true
+    if (data.chainId) {
+      assert([56,78756].includes(data.chainId) && (!a || a.chainId===data.chainId))
+      chainId=data.chainId
+      if (!a) {
+        const saved=localStorage.getItem('collect:sent:'+statusPath.slice(8))
+        if (validHash(saved)) {
+          $('receipt').href=(chainId===56?'https://bscscan.com':'https://blockscan-test.stapleport.com')+'/tx/'+saved
+          show('receipt')
+        }
+      }
+    }
+  }
+  if (data.state==='paid' && data.back && chainId===56) {
     assert(new URL(data.back).protocol==='https:')
     $('back').href=data.back
     show('back')
   }
   return data.state
 }
-async function poll() {
-  if (polling || busy || (DEMO && !a) || ['paid','test_paid','expired','review'].includes(state)) return
-  polling=true
-  try { state=await check(); if (state!=='pending') issue='' }
-  catch {state='unavailable'}
-  finally {polling=false; draw()}
+async function refresh() {
+  const start=Date.now()
+  try {
+    state=await check()
+    if (state!=='pending') issue=''
+    else {
+      freshUntil=start+15000
+      assert(freshUntil>Date.now())
+      submitted=submitted || !!localStorage.getItem(lock())
+    }
+  } catch {state='unavailable'}
+}
+function poll() {
+  if (polling || busy || document.hidden || (DEMO && !a) || ['paid','test_paid','expired','review'].includes(state)) return
+  polling=refresh().finally(()=>{polling=false;draw()})
+}
+async function payable() {
+  assert(a && state==='pending' && !submitted && !localStorage.getItem(lock()))
+  await refresh()
+  assert(state==='pending' && Date.now()+15000<a.expiresAt && !submitted && !localStorage.getItem(lock()))
 }
 async function protect() {
-  assert(!submitted && !localStorage.getItem(lock()))
-  state=await check()
-  assert(state==='pending' && Date.now()+15000<a.expiresAt && !localStorage.getItem(lock()))
-  localStorage.setItem(lock(),'waiting')
+  await payable()
+  ownAttempt='waiting:'+crypto.randomUUID()
+  localStorage.setItem(lock(),ownAttempt)
   submitted=true
   draw()
 }
@@ -124,9 +173,13 @@ function action(id,fn) {
     busy=true
     issue=t('Working…','处理中…')
     draw()
-    try { await fn(); issue='' }
+    try {
+      if (polling) await polling
+      await fn()
+      issue=''
+    }
     catch(e) {
-      if (e.code===4001 && id==='send' && submitted && localStorage.getItem(lock())==='waiting') {
+      if (e?.code===4001 && !e.transactionHash && !e.hash && !e.data && id==='send' && ownAttempt && localStorage.getItem(lock())===ownAttempt) {
         localStorage.removeItem(lock())
         submitted=false
       }
@@ -134,7 +187,7 @@ function action(id,fn) {
         id==='connect'?t('Open in an EVM wallet browser and approve connection.','请使用支持 EVM 的钱包浏览器并授权连接。'):
         t('Could not complete. Check wallet, address, network or faucet limits.','未能完成，请核对钱包、地址、网络或水龙头限额。')
     }
-    finally {busy=false;draw()}
+    finally {ownAttempt=undefined;busy=false;draw()}
   }
 }
 $('language').onclick=()=>{zh=!zh;draw()}
@@ -143,6 +196,7 @@ action('start',async()=>{
   if (!DEMO) return
   await quote()
   await mount(await createDemo(price))
+  freshUntil=Date.now()+15000
   state='pending'
 })
 action('connect',async()=>{
@@ -151,15 +205,21 @@ action('connect',async()=>{
 })
 action('claim',async()=>link('funded',await claim(a,$('target').value.trim())))
 action('copy',async()=>{
+  await payable()
   await navigator.clipboard.writeText(a.address)
   setTimeout(()=>put('copy',t('Copied','已复制')),0)
   setTimeout(draw,1800)
 })
 for (const name of ['auto','send']) action(name,async()=>{
   if (DEMO) assert(isTest(a))
-  const tx=await (name==='auto'?automatic(a,protect):send(a,window.ethereum,account,protect))
-  localStorage.setItem(lock(),tx)
-  link('receipt',tx)
+  const submit=async()=>{
+    await payable()
+    const tx=await (name==='auto'?automatic(a,protect):send(a,window.ethereum,account,protect))
+    localStorage.setItem(lock(),tx)
+    link('receipt',tx)
+  }
+  if (navigator.locks) await navigator.locks.request(lock(),submit)
+  else await submit()
 })
 async function init(){
   draw()
@@ -169,5 +229,25 @@ async function init(){
   } else await poll()
   setInterval(remaining,1000)
   setInterval(poll,DEMO?8000:5000)
+  window.addEventListener('storage',e=>{
+    if (!a || e.key!==lock()) return
+    if (!e.newValue) {
+      if (e.oldValue?.startsWith('waiting:') && !ownAttempt && !localStorage.getItem(lock())) {
+        submitted=false
+        state='unavailable'
+        draw()
+        poll()
+      }
+      return
+    }
+    submitted=true
+    link('receipt',e.newValue)
+    draw()
+  })
+  document.addEventListener('visibilitychange',()=>{
+    if (!busy && state==='pending') state='unavailable'
+    draw()
+    if (!document.hidden) poll()
+  })
 }
 if (window.top===window.self) init()

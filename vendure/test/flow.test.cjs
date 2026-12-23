@@ -4,7 +4,7 @@ const assert = require('node:assert/strict')
 const { randomBytes, createHash } = require('node:crypto')
 const {
     bootstrap, mergeConfig, PaymentMethodService, RequestContextService, Order, OrderService,
-    TransactionalConnection, PaymentStateTransitionEvent, EventBus
+    TransactionalConnection, PaymentStateTransitionEvent, EventBus, PaymentMethod
 } = require('@vendure/core')
 const { testConfig } = require('@vendure/testing')
 const { StapleportCollectPlugin } = require('../dist')
@@ -66,17 +66,24 @@ async function gatewayFetch(url, init) {
 async function startGateway(t) {
     const { gateway } = await import(epay + '/gateway.js')
     const { configuration } = await import(epay + '/protocol.js')
-    const cfg = configuration({ ...env, EPAY_DB: '/unused', EPAY_TREASURY: '0x' + 'a'.repeat(40) })
+    const cfg = configuration({ ...env, EPAY_CHECKOUT_URL: env.EPAY_NOTIFY_URL,
+        EPAY_DB: '/unused', EPAY_TREASURY: '0x' + 'a'.repeat(40) })
     cfg.database = ':memory:'
     const server = gateway(cfg, {
         async createOrder({ channel, amount }) {
-            return { channel, amount, id: 'test', address: '0x' + 'b'.repeat(40),
+            return { ...cfg.market, channel, amount, id: 'test', address: '0x' + 'b'.repeat(40),
                 expiresAt: Date.now() + 600000, network: 'bsc', symbol: 'USDT', treasury: cfg.treasury }
         },
         async checkOrder() {
-            return { status: 'paid', paid: true }
+            return { status: 'paid', paid: true, paymentObserved: true }
         }
     }, {
+        async preflight(url, body) {
+            assert.equal(url.href, env.EPAY_NOTIFY_URL)
+            const response = await rawFetch(store + '/notify', { method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Collect-Checkout': '1' }, body })
+            return response.text()
+        },
         async deliver(url) {
             assert.equal(url.searchParams.get('sign'), sign(invoice))
             responses = await Promise.all(Array.from({ length: 3 }, () =>
@@ -139,7 +146,27 @@ test('Vendure EUR checkout, validation, settlement and replay', async t => {
     assert.equal((await payments()).length, 1)
     await assert.rejects(orders.settlePayment(context, payment.id))
     const query = new URLSearchParams({ ...invoice, sign: sign(invoice) }).toString()
+    const checkout = { ...invoice, trade_status: 'CHECKOUT' }
+    delete checkout.name
+    const probe = async (params, suffix = '', header = '1') => {
+        const body = new URLSearchParams({ ...params, sign: sign(params) }).toString() + suffix
+        const result = await rawFetch(store + '/notify', { method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Collect-Checkout': header }, body })
+        return result.text()
+    }
+    assert.equal(await probe(checkout), 'payable')
+    const methods = connection.getRepository(context, PaymentMethod)
+    await methods.update({ code }, { enabled: false })
+    assert.equal(await probe(checkout), 'blocked')
+    await methods.update({ code }, { enabled: true })
+    assert.equal(await probe(invoice), 'fail')
+    assert.equal(await probe(checkout, '', '0'), 'fail')
+    assert.equal(await probe(checkout, '&pid=' + invoice.pid), 'fail')
+    assert.equal(await probe({ ...checkout, money: '14.14' }), 'blocked')
+    assert.equal(await probe({ ...checkout, trade_no: '9'.repeat(32) }), 'blocked')
+    assert.equal(settlements, 0)
     const send = (q = query) => rawFetch(store + '/notify?' + q)
+    assert.equal((await send(new URLSearchParams({ ...checkout, sign: sign(checkout) }))).status, 400)
     assert.equal((await rawFetch(store + '/return?' + query)).status, 200)
     assert.equal((await send(query + '&pid=' + invoice.pid)).status, 400)
     assert.equal((await send(query.replace('14.13', '0.01'))).status, 400)
@@ -154,10 +181,15 @@ test('Vendure EUR checkout, validation, settlement and replay', async t => {
     }
     change = { status: 1, collect_status: 'paid' }
     await repository.update(id, { currencyCode: 'USD' })
+    assert.equal(await probe(checkout), 'blocked')
     assert.equal((await send()).status, 400)
     await repository.update(id, { currencyCode: 'EUR', subTotalWithTax: 1206 })
+    assert.equal(await probe(checkout), 'blocked')
     assert.equal((await send()).status, 400)
-    await repository.update(id, { subTotalWithTax: 1205 })
+    await repository.update(id, { subTotalWithTax: 1205, state: 'Cancelled' })
+    assert.equal(await probe(checkout), 'blocked')
+    await repository.update(id, { state: 'ArrangingPayment' })
+    assert.equal(await probe(checkout), 'payable')
     assert.equal((await payments())[0].state, 'CollectPending')
     change = {}
     paid = true
@@ -169,6 +201,7 @@ test('Vendure EUR checkout, validation, settlement and replay', async t => {
         ['success', 'success', 'success'])
     assert.equal((await get()).state, 'PaymentSettled')
     assert.equal((await payments())[0].state, 'Settled')
+    assert.equal(await probe(checkout), 'blocked')
     assert.equal(await (await send()).text(), 'success')
     assert.equal(settlements, 1)
     assert.equal(fxCalls, 1)

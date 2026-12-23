@@ -40,6 +40,8 @@ These packages include their own checkout. See [sandbox receipts and test bounda
 
 ### Shared EPay checkout features
 
+Upgrade the [interactive checkout to 1.0.1](checkout/README.md) together with Collect EPay 0.1.1 and your store adapter. Set `EPAY_CHECKOUT_URL` on the gateway to the signed order check endpoint in the adapter guide. The interactive checkout pauses payment until the gateway can verify the order. See [upgrade and compatibility](checkout/README.md#upgrade-and-compatibility) for older stores.
+
 Install the [interactive checkout add-on](checkout/README.md) on your EPay host for the buyer controls and EUR quote endpoint below. Each plugin has separate installation steps. These are experimental source releases. The community [Vendure proposal](https://github.com/vendurehq/community-plugins/pull/74) targets that workspace's dependency versions.
 
 | Buyer or merchant action | Stapleport Testnet · 78756 | BSC · 56 |

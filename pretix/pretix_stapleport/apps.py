@@ -8,7 +8,7 @@ class CollectApp(PluginConfig):
     class PretixPluginMeta:
         name = "Stapleport Collect"
         author = "Stapleport"
-        version = "0.1.0"
+        version = "0.1.1"
         category = "PAYMENT"
         level = PLUGIN_LEVEL_EVENT
         experimental = True
