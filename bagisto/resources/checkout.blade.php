@@ -55,7 +55,7 @@ h2{font-size:21px}
 }
 </style>
 </head>
-<body data-network="{{ $payment->network }}" data-token="{{ $payment->token }}" data-expiry="{{ $payment->expires_unix }}" data-status="{{ $statusUrl }}" data-invoicing="{{ $payment->test_invoices ? '1' : '0' }}">
+<body data-reference="{{ $payment->reference }}" data-network="{{ $payment->network }}" data-token="{{ $payment->token }}" data-expiry="{{ $payment->expires_unix }}" data-status="{{ $statusUrl }}" data-invoicing="{{ $payment->test_invoices ? '1' : '0' }}">
 <header>
 <strong class="brand"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#046450"/><path d="M21 8H11a3 3 0 0 0 0 6h6a3 3 0 0 1 0 6H7" stroke="#abf9ce" fill="none" stroke-width="3"/></svg>Stapleport Collect</strong>
 <a href="{{ $storeUrl }}">← Back to store</a>
@@ -104,7 +104,7 @@ h2{font-size:21px}
 (() => {
     const byId = id => document.getElementById(id)
     const put = (id, value) => { byId(id).textContent = value }
-    const {network, token, expiry, status} = document.body.dataset
+    const {network, token, expiry, status, reference} = document.body.dataset
     const address = byId('address').textContent
     const amount = byId('amount').textContent
     const test = network === 'sp-testnet'
@@ -124,14 +124,22 @@ h2{font-size:21px}
         review: ['Payment under review', 'Do not pay again. Contact the store with your reference.'],
         partial: ['Partial payment received', 'Do not send the full amount again. Contact the store with your reference and transfer details.'],
         submitted: ['Awaiting confirmation', 'Check your wallet for a pending request or transfer. Do not pay again.'],
+        confirming: ['Checking a transfer', 'Do not pay again. Wait for confirmation or contact the store with your reference.'],
         unavailable: ['Status unavailable', 'Wait for verification before paying. We’ll retry automatically.'],
         invalid: ['Invalid payment details', 'Do not pay. Contact the store with your reference.']
     }
-    let state = 'loading', account = '', busy = false, polling, sent = '', received = ''
+    let state = 'loading', account = '', busy = false, polling, sent = '', received = '', held = false
+    let generation = 0, verified = -1, qrVisible = false
     function draw() {
         const active = state === 'pending'
         const screen = active && received ? 'partial' : active && sent ? 'submitted' : active && seconds() <= 15 ? 'expired' : state
-        byId('actions').hidden = screen !== 'pending'
+        const show = screen === 'pending' && !document.hidden && verified === generation
+        byId('actions').hidden = !show
+        if (qrVisible !== show) {
+            if (show) drawAddressQR()
+            else byId('qr').width = 148
+            qrVisible = show
+        }
         byId('result').hidden = screen === 'pending' || screen === 'loading'
         byId('retry').hidden = screen !== 'unavailable'
         byId('wallet').disabled = busy
@@ -153,16 +161,20 @@ h2{font-size:21px}
         }
     }
     async function check() {
+        const started = generation
         const controller = new AbortController()
         const timeout = setTimeout(() => controller.abort(), 10000)
         try {
             const response = await fetch(status, {mode:'same-origin', redirect:'error', cache:'no-store', headers:{Accept:'application/json'}, signal:controller.signal})
             if (!response.ok) throw Error()
             const data = await response.json()
-            if (!['pending', 'review', 'expired', ...(test ? (testInvoice ? ['paid', 'test_received'] : ['test_received']) : ['paid'])].includes(data.state) ||
+            if (data.reference !== reference || !['pending', 'confirming', 'review', 'expired', ...(test ? (testInvoice ? ['paid', 'test_received'] : ['test_received']) : ['paid'])].includes(data.state) ||
                 typeof data.received !== 'string' || !/^\d+\.\d{2,18}$/.test(data.received)) throw Error()
-            state = data.state
             received = /[1-9]/.test(data.received) ? data.received : ''
+            if (received || data.state === 'confirming') held = true
+            if (data.state === 'pending' && !received && (held || data.payable !== true)) throw Error()
+            state = data.state
+            verified = started
             if (state !== 'pending') put('issue', '')
         } catch {
             state = 'unavailable'
@@ -173,7 +185,14 @@ h2{font-size:21px}
         }
     }
     function poll() {
-        if (['loading', 'pending', 'unavailable'].includes(state)) return polling ||= check()
+        if (!document.hidden && ['loading', 'pending', 'confirming', 'unavailable'].includes(state)) return polling ||= check()
+    }
+    async function fresh() {
+        if (polling) await polling
+        if (byId('actions').hidden || held || sent || document.hidden) return false
+        await poll()
+        return state === 'pending' && !held && !sent && !document.hidden && verified === generation &&
+            seconds() > 15 && !localStorage.getItem(lock)
     }
     class WalletError extends Error {}
     function guard(condition, message) {
@@ -216,11 +235,10 @@ h2{font-size:21px}
                 from, chainId, to:usdt, value:'0x0',
                 data:'0xa9059cbb' + address.slice(2).toLowerCase().padStart(64, '0') + units.padStart(64, '0')
             }
-            await poll()
             const [current] = await call('eth_accounts')
             const chain = await call('eth_chainId')
+            if (!await fresh()) return
             guard(current?.toLowerCase() === from.toLowerCase() && chain === chainId && provider === window.ethereum, 'Wallet changed. Reconnect and verify the network.')
-            if (state !== 'pending' || received || seconds() <= 15) return
             sent = localStorage.getItem(lock)
             if (sent) return
             localStorage.setItem(lock, 'waiting')
@@ -250,6 +268,7 @@ h2{font-size:21px}
         const original = button.textContent
         button.onclick = async () => {
             try {
+                if (busy || !await fresh()) return
                 await navigator.clipboard.writeText(value)
                 button.textContent = 'Copied'
                 setTimeout(() => { button.textContent = original }, 1600)
@@ -334,7 +353,16 @@ h2{font-size:21px}
         draw()
         return
     }
-    drawAddressQR()
+    function invalidate() {
+        generation++
+        draw()
+    }
+    window.addEventListener('pagehide', invalidate)
+    window.addEventListener('pageshow', () => poll())
+    document.addEventListener('visibilitychange', () => {
+        invalidate()
+        poll()
+    })
     try { sent = localStorage.getItem(lock) } catch {}
     window.addEventListener('storage', event => {
         if (event.key === lock) {

@@ -138,26 +138,34 @@ class Gateway
             $calls[] = $read($this->token, '0x313ce567');
         }
         $reads = $this->batch($calls);
-        self::check(self::deployed($reads[0]) && self::words($reads[1], 1)[0] === self::word('1'));
-        if ($this->token !== self::ZERO) {
-            self::check(self::deployed($reads[4]) && self::words($reads[5], 1)[0] === self::word('12'));
-        }
         $wallet = self::words($reads[2], 1)[0];
         $address = '0x'.substr($wallet, 24);
         self::check($wallet === self::word(substr($address, 2))
             && ! in_array($address, [self::ZERO, $this->token, $this->hub, $this->treasury], true)
             && (! $saved || ($saved->address ?? null) === $address));
         $row = self::words($reads[3], 12);
-        self::check(array_slice($row, 0, 9) === [
-            self::word('20'), self::word('1'), self::word('20'), self::word('40'),
-            $row[11], self::word('1'), $key, $token, $wallet,
-        ] && $row[11] !== str_repeat('f', 64));
+        self::check(array_slice($row, 6, 3) === [$key, $token, $wallet]);
         $balance = self::decimal($row[9]);
         $received = self::decimal($row[11]);
-        self::check($received === bcadd($balance, self::decimal($row[10]), 0));
-        $after = $this->batch([$header($block)])[0];
-        self::check(($after['number'] ?? null) === $block && ($after['hash'] ?? null) === $hash
-            && ($after['timestamp'] ?? null) === $timestamp);
+        $swept = self::decimal($row[10]);
+        try {
+            self::check(self::deployed($reads[0]) && self::words($reads[1], 1)[0] === self::word('1'));
+            if ($this->token !== self::ZERO) {
+                self::check(self::deployed($reads[4]) && self::words($reads[5], 1)[0] === self::word('12'));
+            }
+            self::check(array_slice($row, 0, 6) === [
+                self::word('20'), self::word('1'), self::word('20'), self::word('40'), $row[11], self::word('1'),
+            ] && $row[11] !== str_repeat('f', 64));
+            self::check($received === bcadd($balance, $swept, 0));
+            $after = $this->batch([$header($block)])[0];
+            self::check(($after['number'] ?? null) === $block && ($after['hash'] ?? null) === $hash
+                && ($after['timestamp'] ?? null) === $timestamp);
+        } catch (\Throwable $error) {
+            if ($received !== '0' || $balance !== '0' || $swept !== '0') {
+                throw new UnverifiedReceipt('Receipt could not be verified', 0, $error);
+            }
+            throw $error;
+        }
 
         return compact('address', 'block', 'hash', 'received', 'balance', 'time');
     }

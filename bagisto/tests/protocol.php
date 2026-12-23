@@ -3,7 +3,9 @@
 use Stapleport\Bagisto\Gateway;
 use Stapleport\Bagisto\Quote;
 use Stapleport\Bagisto\Rpc;
+use Stapleport\Bagisto\UnverifiedReceipt;
 
+require __DIR__.'/../src/UnverifiedReceipt.php';
 require __DIR__.'/../src/Rpc.php';
 
 require __DIR__.'/../src/Gateway.php';
@@ -95,6 +97,16 @@ foreach (array_keys($row) as $index) {
     $gateway->replies = $valid;
     $gateway->replies[1][3] = '0x'.implode(array_replace($row, [$index => word('0')]));
     rejects(fn () => $gateway->snapshot($path, $saved));
+}
+foreach ([[2, 0, $old], [1, 5, '0x'.word('6')], [1, 3, '0x'.implode(array_replace($row, [11 => word('0')]))]] as [$group, $index, $wrong]) {
+    $gateway->replies = $valid;
+    $gateway->replies[$group][$index] = $wrong;
+    try {
+        $gateway->snapshot($path, $saved);
+        throw new RuntimeException('Accepted unverified receipt');
+    } catch (UnverifiedReceipt $error) {
+        Gateway::check($error->getPrevious() instanceof UnexpectedValueException);
+    }
 }
 $gateway->replies = $valid;
 rejects(fn () => $gateway->snapshot($path, (object) (['address' => $owner] + (array) $saved)));

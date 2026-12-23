@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Queue;
 use phpseclib4\Crypt\Hash;
 use Stapleport\Bagisto\Collect;
 use Stapleport\Bagisto\Gateway;
+use Stapleport\Bagisto\UnverifiedReceipt;
 use Webkul\Checkout\Facades\Cart;
 use Webkul\Checkout\Models\Cart as Basket;
 use Webkul\Checkout\Models\CartAddress;
@@ -73,11 +74,14 @@ if (! $real) {
     {
         public function snapshot(string $path, ?object $saved = null): array
         {
+            if (config('fixture.unverified')) {
+                throw new UnverifiedReceipt;
+            }
             $received = config('fixture.received');
 
             return [
                 'address' => '0x'.substr(hash('sha256', $path), 0, 40),
-                'block' => $saved ? '0x2' : '0x1',
+                'block' => $saved && ! config('fixture.stale') ? '0x2' : '0x1',
                 'hash' => '0x'.str_repeat('a', 64),
                 'received' => $received,
                 'balance' => $received,
@@ -117,6 +121,10 @@ $cases = $real ? [['sp-testnet', 'USD', 'real']] : [
     ['bsc', 'EUR', 'paid'],
     ['bsc', 'USD', 'cancelled'],
     ['bsc', 'USD', 'modified'],
+    ['bsc', 'USD', 'switched'],
+    ['bsc', 'USD', 'unverified'],
+    ['bsc', 'USD', 'rollback'],
+    ['bsc', 'USD', 'mismatch'],
     ['bsc', 'USD', 'overpaid'],
     ['bsc', 'USD', 'expired'],
     ['bsc', 'USD', 'late'],
@@ -220,7 +228,8 @@ try {
                 "Unexpected settlement for $case");
         };
         $initial = collectStatus($status, $real ? 2 : 0);
-        expectCollect($initial['state'] === 'pending' && bccomp($initial['received'], '0', 18) === 0, 'Not initially pending');
+        expectCollect($initial['state'] === 'pending' && bccomp($initial['received'], '0', 18) === 0
+            && $initial['reference'] === $reference && $initial['payable'] === true, 'Not initially pending');
         $unpaid();
         if ($real) {
             echo "TEST ONLY 78756 address=$row->address amount=$row->amount reference=$reference\n";
@@ -236,6 +245,28 @@ try {
                 config(['fixture.received' => '1000000000000000000']);
                 $partial = collectStatus($status);
                 expectCollect($partial['state'] === 'pending' && bccomp($partial['received'], '1', 18) === 0, 'Wrong partial status');
+                expectCollect(! $partial['payable'] && ! str_contains(callCollect($url)->getContent(), $row->address), 'Partial exposed address');
+                config(['fixture.received' => '0']);
+                expectCollect(callCollect($status)->getStatusCode() === 503 && callCollect($url)->getStatusCode() === 503
+                    && $payments->value('received') === '1000000000000000000', 'Regression cleared previous receipt');
+                $unpaid();
+            } elseif ($case === 'unverified' || $case === 'rollback') {
+                config(['fixture.unverified' => $case === 'unverified', 'fixture.stale' => $case === 'rollback', 'fixture.received' => $wei]);
+                expectCollect(callCollect($status)->getStatusCode() === 503, 'Invalid snapshot accepted');
+                config(['fixture.unverified' => false, 'fixture.stale' => false, 'fixture.received' => '0']);
+                $held = collectStatus($status);
+                expectCollect($held['state'] === 'confirming' && ! $held['payable'] && $held['received'] === '0.00'
+                    && ! str_contains(callCollect($url)->getContent(), $row->address), 'Zero after a failed receipt check reopened checkout');
+                $unpaid();
+            } elseif ($case === 'mismatch') {
+                config(['stapleport.network' => 'sp-testnet']);
+                expectCollect(callCollect($status)->getStatusCode() === 503, 'Network mismatch accepted');
+                config(['stapleport.network' => $network, 'stapleport.treasury' => '0x'.str_repeat('c', 40)]);
+                expectCollect(callCollect($status)->getStatusCode() === 503, 'Treasury mismatch accepted');
+                config(['stapleport.treasury' => $treasury]);
+                $payments->update(['pid' => 'legacy']);
+                expectCollect(callCollect($status)->getStatusCode() === 503, 'Legacy checkout accepted');
+                $payments->update(['pid' => 'direct']);
                 $unpaid();
             } elseif ($case === 'disabled') {
                 config(['stapleport.test_invoices' => false]);
@@ -249,23 +280,30 @@ try {
                 expectCollect($product->ordered_inventories()->sum('qty') == 0, 'Reservation still held after cancellation');
             } elseif ($case === 'modified') {
                 $order->update(['grand_total' => '12.51']);
+            } elseif ($case === 'switched') {
+                DB::table('order_payment')->where('order_id', $row->order_id)->update(['method' => 'cashondelivery']);
             } elseif ($case === 'overpaid') {
                 $wei = bcadd($wei, '10000000000000000', 0);
             }
             config(['fixture.received' => $wei]);
-            if ($case === 'unavailable') {
+            if (in_array($case, ['unavailable', 'unverified', 'rollback'], true)) {
                 expectCollect(Artisan::call('stapleport:reconcile') === 0 && $invoices->count() === 1, 'CLI failed');
             }
             $result = collectStatus($status);
         }
         $expected = match ($case) {
-            'real', 'paid', 'registered', 'unavailable' => 'paid',
+            'real', 'paid', 'registered', 'unavailable', 'unverified', 'rollback', 'mismatch' => 'paid',
             'late' => 'review',
             'disabled' => 'test_received',
-            'cancelled', 'modified', 'overpaid' => 'review',
+            'cancelled', 'modified', 'switched', 'overpaid' => 'review',
             default => $case,
         };
         expectCollect($result['state'] === $expected, "$case expected $expected, received ".$result['state']);
+        expectCollect(! $result['payable'] && ! str_contains(callCollect($url)->getContent(), $row->address), "Terminal checkout open for $case");
+        if ($case === 'switched') {
+            expectCollect(DB::table('order_payment')->where('order_id', $row->order_id)->value('method') === 'cashondelivery'
+                && $order->value('status') === 'pending', 'Other payment method changed');
+        }
         expectCollect(collectStatus($status)['state'] === $expected, "Replay changed $case");
         if ($expected !== 'paid') {
             $unpaid();

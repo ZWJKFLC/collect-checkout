@@ -21,7 +21,7 @@ final class Reconcile extends Command
         }
         $single = $this->argument('reference');
         $references = $single !== null ? [$single] : DB::table('stapleport_payments')
-            ->where('state', 'pending')->where('network', config('stapleport.network'))
+            ->whereIn('state', ['pending', 'confirming'])->where('network', config('stapleport.network'))
             ->where('treasury', config('stapleport.treasury'))
             ->orderBy('checked_unix')->orderBy('order_id')->limit(max(1, min(500, (int) $this->option('limit'))))->pluck('reference');
         $code = self::SUCCESS;

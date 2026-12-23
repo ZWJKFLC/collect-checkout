@@ -29,6 +29,9 @@ final class Controller
 
         try {
             $payment = app(Settlement::class)->refresh($reference);
+            if ($payment->state === 'confirming' || ($payment->state === 'pending' && $payment->received !== '0')) {
+                return response('A transfer was detected. Do not pay again. Reload to check or contact the store with reference '.e($reference).'.', 200, self::HEADERS);
+            }
             if ($payment->state !== 'pending') {
                 return response('Payment status is '.e($payment->state).'. Do not pay again. Check your order with the store.', 200, self::HEADERS);
             }
@@ -55,7 +58,10 @@ final class Controller
             $value = bcdiv($row->received, '1000000000000000000', 18);
             $received = bccomp($value, bcadd($value, '0', 2), 18) === 0 ? bcadd($value, '0', 2) : rtrim($value, '0');
 
-            return response()->json(['state' => $row->state, 'received' => $received], 200, self::HEADERS);
+            return response()->json([
+                'reference' => $row->reference, 'state' => $row->state, 'received' => $received,
+                'payable' => $row->state === 'pending' && $row->received === '0' && $row->expires_unix > time() + 15,
+            ], 200, self::HEADERS);
         } catch (Throwable) {
             return response()->json(['retry' => true], 503, self::HEADERS);
         }

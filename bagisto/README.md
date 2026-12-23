@@ -2,6 +2,14 @@
 
 Independent extension for standard one-page checkout. Bagisto creates the order, renders checkout, checks finalized chain data and issues invoices. The store needs a trusted HTTPS JSON-RPC endpoint. No hosted checkout, SP account, API key, private key, external SDK, Node runtime or webhook is required. Sponsorship is optional and off by default.
 
+## Upgrade to 0.1.1
+
+For stores already using direct checkout, back up the store and database, including `stapleport_payments`. Keep the original network, treasury and order records. Finish any open EPay orders on the old installation before switching to direct checkout.
+
+Replace the files in `packages/Stapleport/Collect`. From the Bagisto root, run `composer reinstall stapleport/bagisto-collect` if Composer copied the package into vendor. For a symlinked installation the updated files are already in place. Run `composer dump-autoload` and `php artisan view:clear`. Refresh any long-running PHP workers using the store’s normal deployment process. No new migration is required for this patch. Leave other payment methods enabled. Ask buyers to reload old checkout tabs.
+
+Checkout now rechecks the order before copying or submitting a transfer. A partial receipt hides payment instructions. A positive reading that fails final verification can leave the order in `confirming` even if the next reading is zero. Keep reconciliation running. Only a verified exact total can issue an invoice. Check any unresolved transfer with the single-reference command below and compare it with the buyer’s transaction before taking action. Never ask for a second transfer while a payment is unresolved.
+
 ## Five-minute review setup
 
 Use a disposable HTTPS store with fake products. Disconnect shipping, email, webhooks and digital delivery. Test invoicing triggers normal Bagisto events and can release goods. Never enable test payments in a real store.
@@ -62,6 +70,8 @@ Optional STAPLEPORT_SPONSOR=true uses phpseclib/phpseclib 4 to register a channe
 - Back up stapleport_payments including paths and treasury before changes. Keep network and treasury unchanged until all orders are reconciled and swept. For older EPay installations finish all outstanding payments on the old version first. Old callbacks are absent here. Do not roll back payment tables or discard records.
 
 ## Verification
+
+For the checkout regression test, export `SP_RENDER` pointing to an empty temporary directory before running the simulated Bagisto test below. Run `node packages/Stapleport/Collect/tests/checkout.mjs` with `playwright-core` and Chromium available in the test environment. The test uses the rendered pages with a simulated wallet and status endpoint. Remove the temporary files afterwards.
 
 Tested on Bagisto 2.5 at 629b1ca, Laravel 13, PHP 8.5 and MariaDB. Run composer audit on the host before deployment. Run php tests/protocol.php from this folder for simulated RPC checks or append --live for read-only probes. php tests/sweep.php uses Node only for development tests. From a seeded disposable Bagisto root with development factories, APP_ENV=testing, APP_URL=https://store.example.org and a database ending in _test, run php packages/Stapleport/Collect/tests/bagisto.php. It rolls back its test records.
 

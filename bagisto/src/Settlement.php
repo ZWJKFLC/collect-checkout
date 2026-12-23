@@ -36,7 +36,7 @@ final class Settlement
     {
         try {
             return $payment->paid_at === null && $order->status === 'pending'
-            && $order->payment?->method === 'stapleport'
+            && $order->payment()->lockForUpdate()->first()?->method === 'stapleport'
             && Quote::matches($order, $order->order_currency_code, (array) $payment)
             && $order->canInvoice() && $order->invoices->isEmpty()
             && $order->refunds->isEmpty() && $order->transactions->isEmpty()
@@ -67,17 +67,31 @@ final class Settlement
         ]);
     }
 
+    private function hold(string $reference): void
+    {
+        DB::table('stapleport_payments')->where('reference', $reference)
+            ->where('state', 'pending')->where('received', '0')->update(['state' => 'confirming']);
+    }
+
     public function refresh(string $reference): object
     {
         $saved = $this->payment($reference);
-        if ($saved->state !== 'pending') {
+        if (! in_array($saved->state, ['pending', 'confirming'], true)) {
             return $saved;
         }
-        $snap = $this->gateway->snapshot($saved->path, $saved);
+        try {
+            $snap = $this->gateway->snapshot($saved->path, $saved);
+        } catch (UnverifiedReceipt $error) {
+            $this->hold($reference);
+            throw $error;
+        }
+        if ($snap['received'] !== '0') {
+            $this->hold($reference);
+        }
 
         return DB::transaction(function () use ($reference, $saved, $snap) {
             $row = $this->payment($reference, true);
-            if ($row->state !== 'pending') {
+            if (! in_array($row->state, ['pending', 'confirming'], true)) {
                 return $row;
             }
             foreach (['order_id', 'path', 'hash', 'block', 'address', 'amount', 'trade', 'opened_unix', 'expires_unix'] as $key) {
@@ -87,11 +101,11 @@ final class Settlement
             Gateway::check(bccomp($received, $row->received, 0) >= 0);
             $comparison = bccomp($received, bcmul($row->amount, '1000000000000000000', 0), 0);
             $order = app(OrderRepository::class)->findForUpdate($row->order_id);
-            $state = 'pending';
+            $state = $row->state === 'confirming' && $received === '0' ? 'confirming' : 'pending';
             if (! $order || ! $this->eligible($row, $order) || $comparison > 0) {
                 $state = 'review';
             } elseif (max(time(), $snap['time']) >= $row->expires_unix) {
-                $state = $received === '0' ? 'expired' : 'review';
+                $state = $received === '0' && $state === 'pending' ? 'expired' : 'review';
             } elseif ($comparison === 0) {
                 Gateway::check(hexdec($snap['block']) > hexdec($row->block) && $snap['time'] >= $row->opened_unix);
                 if ($row->network === 'sp-testnet' && (! $row->test_invoices || config('stapleport.test_invoices') !== true)) {

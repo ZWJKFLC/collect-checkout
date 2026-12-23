@@ -12,6 +12,8 @@ use Webkul\Sales\Transformers\OrderResource;
 
 final class Collect extends Payment
 {
+    public const VERSION = '0.1.1';
+
     protected string $code = 'stapleport';
 
     public function isAvailable(): bool
@@ -84,7 +86,7 @@ final class Collect extends Payment
                 $locked = $cart->newQuery()->whereKey($cart->id)->lockForUpdate()->firstOrFail();
                 $orders = app(OrderRepository::class);
                 abort_unless($locked->is_active
-                    && $locked->payment?->method === $this->code
+                    && $locked->payment()->lockForUpdate()->first()?->method === $this->code
                     && Quote::matches($locked, $locked->cart_currency_code, $quote)
                     && ! $orders->findOneWhere(['cart_id' => $cart->id]), 409);
 
