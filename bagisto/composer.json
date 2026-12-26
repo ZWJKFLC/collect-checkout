@@ -6,6 +6,7 @@
     "require": {
         "php": "^8.4",
         "ext-bcmath": "*",
+        "ext-curl": "*",
         "laravel/framework": "^13.0",
         "ext-openssl": "*",
         "ext-json": "*"

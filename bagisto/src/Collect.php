@@ -1,65 +1,111 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Stapleport\Bagisto;
 
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use phpseclib4\Crypt\Hash;
 use Throwable;
+use UnexpectedValueException;
+use Webkul\CartRule\Exceptions\CouponUsageLimitExceededException;
 use Webkul\Checkout\Facades\Cart;
 use Webkul\Payment\Payment\Payment;
+use Webkul\Sales\Exceptions\InsufficientInventoryException;
 use Webkul\Sales\Repositories\OrderRepository;
 use Webkul\Sales\Transformers\OrderResource;
 
 final class Collect extends Payment
 {
-    public const VERSION = '0.1.2';
+    public const VERSION = '0.1.6';
 
     protected string $code = 'stapleport';
 
+    private function checkout(): array
+    {
+        $cart = $this->getCart();
+        Gateway::check(request()->isSecure() && $cart && $cart->is_active);
+        $settings = Settings::forChannelId((int) $cart->channel_id);
+        Gateway::check($settings->enabled && $settings->channel === core()->getCurrentChannelCode());
+
+        return [$settings, $settings->gateway(), Quote::forCart($cart, $settings)];
+    }
+
     public function isAvailable(): bool
     {
-        if (config('stapleport.enabled') !== true || ! request()->isSecure()) {
-            return false;
-        }
-
         try {
-            $cart = $this->getCart();
+            $this->checkout();
 
-            return $cart && $cart->is_active && Quote::forCart($cart, app(Gateway::class))['amount'] !== '';
+            return true;
         } catch (Throwable) {
             return false;
         }
     }
 
+    public function getImage(): string
+    {
+        // Use the checkout mark without fetching any third-party resource.
+        $svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28">'
+            .'<rect width="28" height="28" rx="8" fill="#046450"/>'
+            .'<path d="M21 8H11a3 3 0 0 0 0 6h6a3 3 0 0 1 0 6H7" stroke="#abf9ce" fill="none" stroke-width="3"/></svg>';
+
+        return 'data:image/svg+xml;base64,'.base64_encode($svg);
+    }
+
     public function getDescription(): string
     {
-        $quote = Quote::forCart($this->getCart(), app(Gateway::class));
-        $amount = $quote['amount'];
+        [, $gateway, $quote] = $this->checkout();
         $fx = $quote['order_currency'] === 'EUR'
-            ? "EUR {$quote['order_amount']} at {$quote['rate']} USD/EUR ({$quote['rate_date']}), rounded up to cents. "
+            ? trans('stapleport::app.quote-eur', [
+                'total' => $quote['order_amount'], 'rate' => $quote['rate'], 'date' => $quote['rate_date'],
+            ]).' '
             : '';
 
-        return config('stapleport.network') === 'bsc'
-            ? $fx."Pay $amount USDT on BNB Smart Chain (BSC, 56). 1 USD = 1 USDT. Network fees apply. Refunds are manual."
-            : 'TEST ONLY. '.$fx."$amount test USDSP on Stapleport Testnet (78756). Isolated test store only. Never send real funds.";
+        return $fx.trans('stapleport::app.'.($gateway->network === 'bsc' ? 'quote-bsc' : 'quote-test'), [
+            'amount' => $quote['amount'],
+        ]);
+    }
+
+    private function reject(string $key, int $status = 409): never
+    {
+        throw new HttpResponseException(response()->json([
+            'message' => trans('stapleport::app.'.$key),
+        ], $status));
     }
 
     public function getRedirectUrl(): string
     {
-        abort_unless($this->isAvailable(), 409);
+        try {
+            [$settings, $gateway, $quote] = $this->checkout();
+        } catch (UnexpectedValueException) {
+            $this->reject('cart-error');
+        }
         $cart = $this->getCart();
-        $gateway = app(Gateway::class);
-        $quote = Quote::forCart($cart, $gateway);
+
+        // Bagisto saves a new cart payment on selection. Block an immediate second
+        // submit from the stale checkout page after removing a discount.
+        if (session('stapleport_requote') === [$cart->id, $cart->payment?->id]) {
+            session()->flash('error', trans('stapleport::app.coupon-error'));
+
+            return route('shop.checkout.cart.index');
+        }
 
         $reference = bin2hex(random_bytes(16));
         $channel = bin2hex(random_bytes(16));
-        $sponsor = config('stapleport.sponsor') === true && class_exists(Hash::class);
+        $sponsor = $settings->sponsor && class_exists(Hash::class);
         $path = $sponsor
             ? '0x'.bin2hex((new Hash('keccak256'))->hash($channel))
             : '0x'.bin2hex(random_bytes(32));
-        $snap = $gateway->snapshot($path);
-        Gateway::check($snap['received'] === '0');
+        try {
+            $snap = $gateway->snapshot($path);
+            Gateway::check($snap['received'] === '0');
+        } catch (Throwable) {
+            // This request has not entered the order transaction.
+            $this->reject('network-error', 503);
+        }
         $opened = time();
         $invoice = [
             'reference' => $reference,
@@ -74,38 +120,64 @@ final class Collect extends Payment
             'baseline' => $snap['received'],
             'opened_unix' => $opened,
             'expires_unix' => $opened + 1800,
-            'test_invoices' => $gateway->network === 'sp-testnet' && config('stapleport.test_invoices') === true,
+            'test_invoices' => $gateway->network === 'sp-testnet' && $settings->test_invoices,
             'state' => 'pending',
             'pid' => 'direct',
             'origin' => 'local',
             'trade' => $channel,
-            'sponsor' => config('stapleport.sponsor') === true ? 'unavailable' : 'off',
+            'sponsor' => $settings->sponsor ? 'unavailable' : 'off',
         ];
 
-        $reference = Cache::lock('checkout.order.'.$cart->id, 30)->block(10, function () use ($cart, $gateway, $quote, $invoice) {
-            return DB::transaction(function () use ($cart, $gateway, $quote, $invoice) {
-                $locked = $cart->newQuery()->whereKey($cart->id)->lockForUpdate()->firstOrFail();
-                $orders = app(OrderRepository::class);
-                abort_unless($locked->is_active
-                    && $locked->payment()->lockForUpdate()->first()?->method === $this->code
-                    && Quote::matches($locked, $locked->cart_currency_code, $quote)
-                    && ! $orders->findOneWhere(['cart_id' => $cart->id]), 409);
-
-                $data = (new OrderResource($locked))->jsonSerialize();
-                $data['payment']['additional'] = null;
-                $data['payment']['method_title'] = $this->getTitle().' ('.strtoupper($gateway->asset).')';
-                $order = $orders->create($data);
-                DB::table('stapleport_payments')->insert($quote + $invoice + ['order_id' => $order->id]);
-                Cart::deActivateCart();
-
-                return $invoice['reference'];
+        try {
+            Cache::lock('checkout.order.'.$cart->id, 30)->block(10, function () use ($cart, $gateway, $quote, $invoice) {
+                try {
+                    $this->reserve($cart, $gateway, $quote, $invoice);
+                } catch (CouponUsageLimitExceededException) {
+                    // The order transaction has rolled back. Refresh while still holding the cart lock.
+                    session()->put('stapleport_requote', [$cart->id, $cart->payment?->id]);
+                    $coupon = $cart->coupon_code;
+                    Cart::removeCouponCode();
+                    if ($coupon) {
+                        $cart->all_items()->where('coupon_code', $coupon)->update(['coupon_code' => null]);
+                    }
+                    Cart::collectTotals();
+                    $this->reject('coupon-error');
+                } catch (InsufficientInventoryException) {
+                    $this->reject('inventory-error');
+                }
             });
-        });
+        } catch (LockTimeoutException) {
+            $this->reject('cart-error');
+        }
+
         if ($sponsor) {
             Sponsor::register($gateway, $invoice, $quote['amount']);
         }
         session()->put('stapleport.'.$reference, true);
 
         return route('stapleport.checkout', $reference);
+    }
+
+    private function reserve(object $cart, Gateway $gateway, array $quote, array $invoice): void
+    {
+        DB::transaction(function () use ($cart, $gateway, $quote, $invoice) {
+            $locked = $cart->newQuery()->whereKey($cart->id)->lockForUpdate()->first();
+            $orders = app(OrderRepository::class);
+            if (! $locked?->is_active
+                || $locked->channel_id !== $cart->channel_id
+                || $locked->payment()->lockForUpdate()->first()?->method !== $this->code
+                || ! Quote::matches($locked, $locked->cart_currency_code, $quote)
+                || $orders->findOneWhere(['cart_id' => $cart->id])) {
+                $this->reject('cart-error');
+            }
+
+            $data = (new OrderResource($locked))->jsonSerialize();
+            $data['payment']['additional'] = null;
+            $data['payment']['method_title'] = $this->getTitle().' ('.strtoupper($gateway->asset).')';
+            $order = $orders->create($data);
+            Reservation::capture($order);
+            DB::table('stapleport_payments')->insert($quote + $invoice + ['order_id' => $order->id]);
+            Cart::deActivateCart();
+        });
     }
 }

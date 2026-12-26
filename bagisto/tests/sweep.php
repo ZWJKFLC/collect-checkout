@@ -75,8 +75,11 @@ async function exercise(source, chain) {
         },
         createElement(){return {}}
     }
-    let current = 1, gas = 0n, balance = 1000000000000000001n, fail = false
+    const expectedLogic = chain === 56 ? '0xf9529450a9f48acbe94796bf5ebf1d0c44f638e9' : '0x9b894fb82af211dc4fcddbca38471e7a2aa7c95f'
+    let current = 1, gas = 0n, balance = 1000000000000000001n, fail = false, logic = expectedLogic, price = '0x12'
     const sends = []
+    const simulations = []
+    const unexpected = []
     const account = '0x' + 'e'.repeat(40)
     const ethereum = {async request({method, params}) {
         switch (method) {
@@ -86,15 +89,20 @@ async function exercise(source, chain) {
             case 'eth_getBlockByNumber': return {hash:'0x' + 'c'.repeat(64)}
             case 'eth_getBalance': return encode(params[0] === account ? gas : balance)
             case 'eth_estimateGas': return '0x50000'
-            case 'eth_gasPrice': return '0x12'
+            case 'eth_gasPrice': return price
             case 'eth_sendTransaction': sends.push(params[0]); return '0x' + 'f'.repeat(64)
             case 'eth_call':
                 switch (params[0].data.slice(0,10)) {
                     case '0xe79bd9dd': return encode('0x' + 'b'.repeat(40))
                     case '0x70a08231': return encode(balance)
-                    case '0x141a492d': return encode(chain === 56 ? 0 : 1,0,0)
-                    case '0x69c8edc1': return encode(10n**16n,10n**16n,10n**16n,0,0)
-                    case '0x08f9d24c': if (!fail) return '0x'
+                    case '0x9ccfa66f':
+                        assert.equal(params[0].data,'0x9ccfa66f' + 'd8af2e8f'.padEnd(64,'0'))
+                        return encode(logic)
+                    case '0xd8af2e8f':
+                        simulations.push(params[0].data)
+                        if (fail) throw Error('Route unavailable')
+                        return '0x'
+                    default: unexpected.push(params[0].data)
                 }
         }
         throw Error(method)
@@ -106,13 +114,33 @@ async function exercise(source, chain) {
     await nodes.preview.onclick()
     assert.match(nodes.status.textContent,/Insufficient/)
     gas = 10n**18n
+    logic = 0
+    await nodes.preview.onclick()
+    assert.match(nodes.status.textContent,/collectLean contract/)
+    assert.equal(nodes.send.disabled,true)
+    logic = expectedLogic
     fail = true
     await nodes.preview.onclick()
     assert.match(nodes.status.textContent,/eth_call failed/)
+    assert.equal(nodes.send.disabled,true)
     fail = false
     await nodes.preview.onclick()
     assert.equal(nodes.send.disabled,false)
-    assert.equal(nodes.estimate.rows[5].textContent,chain === 56 ? '0.970000000000000001 USDT' : '1.000000000000000001 USDSP')
+    const asset = chain === 56 ? 'USDT' : 'USDSP'
+    assert.equal(nodes.estimate.rows[3].textContent,'0 ' + asset)
+    assert.equal(nodes.estimate.rows[5].textContent,'1.000000000000000001 ' + asset)
+    logic = '0x' + '9'.repeat(40)
+    await nodes.send.onclick()
+    assert.match(nodes.status.textContent,/collectLean contract/)
+    assert.equal(nodes.send.disabled,true)
+    logic = expectedLogic
+    await nodes.preview.onclick()
+    fail = true
+    await nodes.send.onclick()
+    assert.match(nodes.status.textContent,/eth_call failed/)
+    assert.equal(nodes.send.disabled,true)
+    fail = false
+    await nodes.preview.onclick()
     current = 1
     await nodes.send.onclick()
     assert.match(nodes.status.textContent,/Switch/)
@@ -124,6 +152,10 @@ async function exercise(source, chain) {
     assert.equal(sends.length,0)
     balance = 1000000000000000001n
     await nodes.preview.onclick()
+    price = '0x13'
+    await nodes.send.onclick()
+    assert.match(nodes.status.textContent,/Estimate or account changed/)
+    assert.equal(sends.length,0)
     await Promise.all([nodes.send.onclick(),nodes.send.onclick()])
     assert.equal(sends.length,1)
     const tx = sends[0]
@@ -132,7 +164,9 @@ async function exercise(source, chain) {
     assert.equal(tx.from,account)
     assert.equal(tx.to,chain === 56 ? '0x16c171e909c29d86267150f004bdd26a6b0d2743' : '0xc8e7104416d30bd58782d373ec59b4d4066fc8f1')
     const token = chain === 56 ? '0x55d398326f99059ff775485246999027b3197955' : 0
-    assert.equal(tx.data,'0x08f9d24c' + encode(32,'0x'+'a'.repeat(40),64,1,32,token,64,1,'0x'+'d'.repeat(64)).slice(2))
+    assert.equal(tx.data,'0xd8af2e8f' + encode('0x'+'a'.repeat(40),token,192,0,0,0,1,'0x'+'d'.repeat(64)).slice(2))
+    assert.ok(simulations.length > 1 && simulations.every(input => input === tx.data))
+    assert.deepEqual(unexpected,[])
     assert.match(nodes.status.textContent,/Submitted/)
 }
 JS;

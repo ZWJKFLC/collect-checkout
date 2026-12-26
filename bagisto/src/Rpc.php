@@ -6,29 +6,139 @@ namespace Stapleport\Bagisto;
 
 final class Rpc
 {
-    public static function batch(string $url, array $calls): array
+    private const MAX_BYTES = 4194304;
+
+    /**
+     * Each candidate gets an independent verifier and one deadline for all reads.
+     * A provider only wins after that verifier has accepted the complete result.
+     */
+    public static function race(#[\SensitiveParameter] array $urls, \Closure $start, array $first = []): array
     {
+        Gateway::check(count($urls) > 0 && count($urls) <= 6 && count($first) <= 3);
+        $groups = array_chunk(array_diff($urls, $first), 3);
+        if ($first) {
+            array_unshift($groups, $first);
+        }
+        // Share the remaining time so early failures give later groups more time.
+        $deadline = hrtime(true) + 6_000_000_000;
+        foreach ($groups as $index => $group) {
+            $remaining = $deadline - hrtime(true);
+            if ($remaining <= 0) {
+                break;
+            }
+            $budget = min(3_000_000_000, intdiv($remaining, count($groups) - $index));
+            $answer = self::group($group, $start, $budget);
+            if ($answer !== null) {
+                return $answer;
+            }
+        }
+
+        throw new \UnexpectedValueException('No verified RPC result.');
+    }
+
+    private static function group(#[\SensitiveParameter] array $urls, \Closure $start, int $budget): ?array
+    {
+        $pool = curl_multi_init();
+        $deadline = hrtime(true) + $budget;
+        $pending = [];
+        $observed = false;
+        try {
+            foreach ($urls as $url) {
+                self::enqueue($pool, $pending, $url, $start(), $deadline);
+            }
+
+            while ($pending && hrtime(true) < $deadline) {
+                if (curl_multi_exec($pool, $running) !== CURLM_OK) {
+                    break;
+                }
+
+                $changed = false;
+                while ($event = curl_multi_info_read($pool)) {
+                    $changed = true;
+                    $handle = $event['handle'];
+                    $id = spl_object_id($handle);
+                    [$url, $read, $buffer] = $pending[$id];
+                    unset($pending[$id]);
+                    curl_multi_remove_handle($pool, $handle);
+
+                    try {
+                        Gateway::check($event['result'] === CURLE_OK
+                            && curl_getinfo($handle, CURLINFO_RESPONSE_CODE) === 200
+                            && hrtime(true) < $deadline);
+                        $read->send(self::decode($buffer->body, count($read->current())));
+                        if (! $read->valid()) {
+                            $result = $read->getReturn();
+                            if (! $observed || ($result['received'] ?? '0') !== '0') {
+                                return $result;
+                            }
+
+                            continue;
+                        }
+                        $observed = $observed || $read->key() === 'receipt';
+                        self::enqueue($pool, $pending, $url, $read, $deadline);
+                    } catch (UnverifiedReceipt $error) {
+                        throw $error;
+                    } catch (\UnexpectedValueException) {
+                        // Invalid, stale or unavailable node. Continue with the others.
+                    }
+                }
+
+                if (! $changed && $running > 0) {
+                    $remaining = max(0, $deadline - hrtime(true)) / 1e9;
+                    if (curl_multi_select($pool, min(0.2, $remaining)) === -1) {
+                        usleep(1000);
+                    }
+                }
+            }
+        } finally {
+            foreach ($pending as [$url, $read, $buffer, $handle]) {
+                curl_multi_remove_handle($pool, $handle);
+            }
+            curl_multi_close($pool);
+        }
+        if ($observed) {
+            throw new UnverifiedReceipt('Receipt could not be verified');
+        }
+
+        return null;
+    }
+
+    private static function enqueue(
+        \CurlMultiHandle $pool,
+        #[\SensitiveParameter] array &$pending,
+        #[\SensitiveParameter] string $url,
+        \Generator $read,
+        int $deadline,
+    ): void {
         $requests = [];
-        foreach ($calls as [$method, $params]) {
+        foreach ($read->current() as [$method, $params]) {
             Gateway::check(in_array($method, [
                 'eth_chainId', 'eth_getBlockByNumber', 'eth_getCode', 'eth_call',
                 'eth_estimateGas', 'eth_gasPrice', 'eth_getBalance',
             ], true) && array_is_list($params));
             $requests[] = ['jsonrpc' => '2.0', 'id' => count($requests) + 1, 'method' => $method, 'params' => $params];
         }
-        $context = stream_context_create(['http' => [
-            'method' => 'POST',
-            'header' => "Content-Type: application/json\r\nConnection: close",
-            'content' => json_encode($requests, JSON_THROW_ON_ERROR),
-            'timeout' => 8,
-            'follow_location' => 0,
-        ]]);
-        $body = @file_get_contents($url, false, $context, 0, 4194305);
-        $headers = function_exists("http_get_last_response_headers") ? http_get_last_response_headers() : ($http_response_header ?? []);
-        Gateway::check(is_string($body) && strlen($body) <= 4194304
-            && (bool) preg_match('~^HTTP/\S+ 200\b~', $headers[0] ?? ''));
+        $ms = max(1, (int) ceil(($deadline - hrtime(true)) / 1e6));
+        $buffer = (object) ['body' => ''];
+        $handle = curl_init($url);
+        Gateway::check(curl_setopt_array($handle, [
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_TIMEOUT_MS => $ms,
+            CURLOPT_CONNECTTIMEOUT_MS => min(1500, $ms),
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            CURLOPT_POSTFIELDS => json_encode($requests, JSON_THROW_ON_ERROR),
+            CURLOPT_WRITEFUNCTION => static function ($handle, string $data) use ($buffer): int {
+                if (strlen($buffer->body) + strlen($data) > self::MAX_BYTES) {
+                    return 0;
+                }
+                $buffer->body .= $data;
 
-        return self::decode($body, count($requests));
+                return strlen($data);
+            },
+        ]));
+        Gateway::check(curl_multi_add_handle($pool, $handle) === CURLM_OK);
+        $pending[spl_object_id($handle)] = [$url, $read, $buffer, $handle];
     }
 
     public static function decode(string $body, int $count): array

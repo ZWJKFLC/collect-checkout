@@ -36,14 +36,14 @@ final class Quote
         ];
     }
 
-    public static function forCart(object $cart, Gateway $gateway): array
+    public static function forCart(object $cart, Settings $settings): array
     {
         $totals = self::totals($cart, $cart->cart_currency_code);
         if ($totals['order_currency'] === 'USD') {
             return $totals + ['amount' => $totals['order_amount'], 'rate' => '1', 'rate_date' => null];
         }
 
-        $fx = ['currency' => 'EUR', 'usd' => config('stapleport.eur_rate'), 'date' => config('stapleport.eur_date')];
+        $fx = ['currency' => 'EUR', 'usd' => $settings->eur_rate, 'date' => $settings->eur_date];
 
         return $totals + self::convert($totals['order_amount'], $fx, new DateTimeImmutable('today', new DateTimeZone('UTC')));
     }

@@ -1,10 +1,59 @@
+@php
+    $locale = collect([app()->getLocale(), app()->getFallbackLocale(), 'en'])
+        ->first(fn ($code) => trans()->hasForLocale('stapleport::app.checkout_order', $code));
+    $rtl = in_array($locale, ['ar', 'fa', 'he'], true);
+    $order = trans('stapleport::app.checkout_order', ['order' => $payment->order_number], $locale);
+    $messages = [
+        'pending' => trans('stapleport::app.checkout_pending', [], $locale),
+        'test_invoice' => trans('stapleport::app.checkout_test_invoice', [], $locale),
+        'test_invoice_detail' => trans('stapleport::app.checkout_test_invoice_detail', [], $locale),
+        'paid' => trans('stapleport::app.checkout_paid', [], $locale),
+        'paid_detail' => trans('stapleport::app.checkout_paid_detail', [], $locale),
+        'test_received' => trans('stapleport::app.checkout_test_received', [], $locale),
+        'test_received_detail' => trans('stapleport::app.checkout_test_received_detail', [], $locale),
+        'expiring' => trans('stapleport::app.checkout_expiring', [], $locale),
+        'expiring_detail' => trans('stapleport::app.checkout_expiring_detail', [], $locale),
+        'expired' => trans('stapleport::app.checkout_expired', [], $locale),
+        'expired_detail' => trans('stapleport::app.checkout_expired_detail', [], $locale),
+        'review' => trans('stapleport::app.checkout_review', [], $locale),
+        'review_detail' => trans('stapleport::app.checkout_review_detail', [], $locale),
+        'partial' => trans('stapleport::app.checkout_partial', [], $locale),
+        'partial_detail' => trans('stapleport::app.checkout_partial_detail', [], $locale),
+        'submitted' => trans('stapleport::app.checkout_submitted', [], $locale),
+        'submitted_detail' => trans('stapleport::app.checkout_submitted_detail', [], $locale),
+        'confirming' => trans('stapleport::app.checkout_confirming', [], $locale),
+        'confirming_detail' => trans('stapleport::app.checkout_confirming_detail', [], $locale),
+        'unavailable' => trans('stapleport::app.checkout_unavailable', [], $locale),
+        'unavailable_detail' => trans('stapleport::app.checkout_unavailable_detail', [], $locale),
+        'invalid' => trans('stapleport::app.checkout_invalid', [], $locale),
+        'invalid_detail' => trans('stapleport::app.checkout_invalid_detail', [], $locale),
+        'connect' => trans('stapleport::app.checkout_connect', [], $locale),
+        'connect_hint' => trans('stapleport::app.checkout_connect_hint', [], $locale),
+        'check_wallet' => trans('stapleport::app.checkout_check_wallet', [], $locale),
+        'switch_pay' => trans('stapleport::app.checkout_switch_pay', [], $locale),
+        'web_locks' => trans('stapleport::app.checkout_web_locks', [], $locale),
+        'connected' => trans('stapleport::app.checkout_connected', [], $locale),
+        'received' => trans('stapleport::app.checkout_received', [], $locale),
+        'wallet_browser' => trans('stapleport::app.checkout_wallet_browser', [], $locale),
+        'wallet_changed' => trans('stapleport::app.checkout_wallet_changed', [], $locale),
+        'select_account' => trans('stapleport::app.checkout_select_account', [], $locale),
+        'wallet_busy' => trans('stapleport::app.checkout_wallet_busy', [], $locale),
+        'recheck' => trans('stapleport::app.checkout_recheck', [], $locale),
+        'check_transaction' => trans('stapleport::app.checkout_check_transaction', [], $locale),
+        'verify_transaction' => trans('stapleport::app.checkout_verify_transaction', [], $locale),
+        'cancelled' => trans('stapleport::app.checkout_cancelled', [], $locale),
+        'reconnect' => trans('stapleport::app.checkout_reconnect', [], $locale),
+        'copied' => trans('stapleport::app.checkout_copied', [], $locale),
+        'clipboard_unavailable' => trans('stapleport::app.checkout_clipboard_unavailable', [], $locale),
+    ];
+@endphp
 <!doctype html>
-<html lang="en">
+<html lang="{{ str_replace('_', '-', $locale) }}" dir="{{ $rtl ? 'rtl' : 'ltr' }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>Order #{{ $payment->order_id }} · Stapleport Collect</title>
+<title>{{ $order }} · Stapleport Collect</title>
 <style nonce="{{ $nonce }}">
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -17,6 +66,7 @@ main{display:grid;grid-template-columns:44% 56%;background:white;border-radius:2
 section,article{padding:clamp(22px,4vw,42px);min-width:0;display:flex;flex-direction:column}
 section{background:linear-gradient(145deg,#094c40,#102c2e);color:white}
 #network,time{color:#abf9ce;font:600 14px/1.5 ui-monospace,monospace}
+[dir=rtl] #network,[dir=rtl] #total{text-align:right}
 h1{font:inherit;margin:50px 0 0}
 #total{font-size:clamp(28px,4vw,42px);font-weight:650;letter-spacing:-1.5px;line-height:1.3}
 #symbol{font-size:.62em;letter-spacing:-.5px}
@@ -25,7 +75,7 @@ section p{color:#c1e1d8;margin:14px 0 32px}
 #summary{margin-top:auto;border-top:1px solid #ffffff38;padding-top:18px}
 #summary .row{flex-wrap:wrap}
 #state{font-weight:650}
-#state:before{content:"";display:inline-block;margin-right:10px;width:9px;height:9px;border-radius:50%;background:#9bf1bc}
+#state:before{content:"";display:inline-block;margin-inline-end:10px;width:9px;height:9px;border-radius:50%;background:#9bf1bc}
 #reference,#received{color:#c1e1d8;font-size:13px;margin-top:8px}
 article{justify-content:center}
 h2{font-size:24px;letter-spacing:-.7px;margin:0}
@@ -57,49 +107,49 @@ h2{font-size:21px}
 </head>
 <body data-reference="{{ $payment->reference }}" data-network="{{ $payment->network }}" data-token="{{ $payment->token }}" data-expiry="{{ $payment->expires_unix }}" data-status="{{ $statusUrl }}" data-invoicing="{{ $payment->test_invoices ? '1' : '0' }}">
 <header>
-<strong class="brand"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#046450"/><path d="M21 8H11a3 3 0 0 0 0 6h6a3 3 0 0 1 0 6H7" stroke="#abf9ce" fill="none" stroke-width="3"/></svg>Stapleport Collect</strong>
-<a href="{{ $storeUrl }}">← Back to store</a>
+<strong class="brand" dir="ltr"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#046450"/><path d="M21 8H11a3 3 0 0 0 0 6h6a3 3 0 0 1 0 6H7" stroke="#abf9ce" fill="none" stroke-width="3"/></svg>Stapleport Collect</strong>
+<a href="{{ $storeUrl }}">{{ $rtl ? '→' : '←' }} {{ trans('stapleport::app.checkout_back', [], $locale) }}</a>
 </header>
 <main>
 <section>
-<div id="network">{{ $payment->network === 'sp-testnet' ? 'Stapleport Testnet · 78756' : 'BNB Smart Chain · 56' }}</div>
-<h1>Order #{{ $payment->order_id }}</h1>
-<div id="total"><span id="amount">{{ $payment->amount }}</span> <span id="symbol">{{ $payment->network === 'sp-testnet' ? 'USDSP' : 'USDT' }}</span></div>
-<p>{{ $payment->network === 'sp-testnet' ? ($payment->test_invoices ? 'Test coins only. Test invoicing is enabled. Keep extra USDSP for gas.' : 'Test coins only. This payment won’t trigger fulfillment. Keep extra USDSP for gas.') : 'Send only USDT on BNB Smart Chain (BEP-20). Keep BNB in your wallet for gas.' }}</p>
+<div id="network" dir="ltr">{{ $payment->network === 'sp-testnet' ? 'Stapleport Testnet · 78756' : 'BNB Smart Chain · 56' }}</div>
+<h1>{{ $order }}</h1>
+<div id="total" dir="ltr"><span id="amount">{{ $payment->amount }}</span> <span id="symbol">{{ $payment->network === 'sp-testnet' ? 'USDSP' : 'USDT' }}</span></div>
+<p>{{ $payment->network === 'sp-testnet' ? ($payment->test_invoices ? trans('stapleport::app.checkout_test_invoice_notice', [], $locale) : trans('stapleport::app.checkout_test_notice', [], $locale)) : trans('stapleport::app.checkout_bsc_notice', [], $locale) }}</p>
 <div id="summary">
-<div class="row"><span id="state" role="status">Checking payment…</span><time id="time" aria-label="Time remaining"></time></div>
+<div class="row"><span id="state" role="status">{{ trans('stapleport::app.checkout_checking', [], $locale) }}</span><time id="time" dir="ltr" aria-label="{{ trans('stapleport::app.checkout_time_left', [], $locale) }}"></time></div>
 <div id="received" hidden></div>
-<div id="reference">Reference · {{ $payment->reference }}</div>
+<div id="reference">{{ trans('stapleport::app.checkout_reference', ['reference' => $payment->reference], $locale) }}</div>
 </div>
 </section>
 <article>
-<noscript>Enable JavaScript to check this order before paying.</noscript>
+<noscript>{{ trans('stapleport::app.checkout_javascript', [], $locale) }}</noscript>
 <div id="actions" hidden>
-<h2>Pay with your wallet</h2>
-<p id="account">Connect a browser wallet to review the transfer.</p>
-<button id="wallet">Connect wallet</button>
+<h2>{{ trans('stapleport::app.checkout_pay_with_wallet', [], $locale) }}</h2>
+<p id="account">{{ trans('stapleport::app.checkout_connect_hint', [], $locale) }}</p>
+<button id="wallet">{{ trans('stapleport::app.checkout_connect', [], $locale) }}</button>
 @if ($payment->network === 'sp-testnet')
-<a id="faucet" href="https://faucet.stapleport.com/app/" target="_blank" rel="noopener noreferrer">Get free test USDSP ↗</a>
+<a id="faucet" href="https://faucet.stapleport.com/app/" target="_blank" rel="noopener noreferrer">{{ trans('stapleport::app.checkout_faucet', [], $locale) }} ↗</a>
 @endif
-<div class="divider">Or transfer manually</div>
+<div class="divider">{{ trans('stapleport::app.checkout_manual', [], $locale) }}</div>
 <div id="manual">
-<canvas id="qr" width="148" height="148" aria-label="Scan the receiving address"></canvas>
-<code id="address">{{ $payment->address }}</code>
+<canvas id="qr" width="148" height="148" aria-label="{{ trans('stapleport::app.checkout_scan', [], $locale) }}"></canvas>
+<code id="address" dir="ltr">{{ $payment->address }}</code>
 </div>
-<div class="row"><button class="secondary" id="copy">Copy address</button><button class="secondary" id="copyAmount">Copy amount</button></div>
-<p>Send the exact amount once. This page checks for payment automatically.</p>
+<div class="row"><button class="secondary" id="copy">{{ trans('stapleport::app.checkout_copy_address', [], $locale) }}</button><button class="secondary" id="copyAmount">{{ trans('stapleport::app.checkout_copy_amount', [], $locale) }}</button></div>
+<p>{{ trans('stapleport::app.checkout_exact_amount', [], $locale) }}</p>
 </div>
 <div id="result" hidden>
 <h2 id="headline"></h2>
 <p id="detail"></p>
-<button id="retry" hidden>Check again</button>
-<a class="button" href="{{ $storeUrl }}">Return to store</a>
+<button id="retry" hidden>{{ trans('stapleport::app.checkout_retry', [], $locale) }}</button>
+<a class="button" href="{{ $storeUrl }}">{{ trans('stapleport::app.checkout_return', [], $locale) }}</a>
 </div>
-<a id="receipt" hidden target="_blank" rel="noopener noreferrer">View transaction ↗</a>
+<a id="receipt" hidden target="_blank" rel="noopener noreferrer">{{ trans('stapleport::app.checkout_transaction', [], $locale) }} ↗</a>
 <p id="issue" role="alert"></p>
 </article>
 </main>
-<footer>Always check the network, recipient and amount in your wallet before signing.</footer>
+<footer>{{ trans('stapleport::app.checkout_signing_notice', [], $locale) }}</footer>
 <script nonce="{{ $nonce }}">
 (() => {
     const byId = id => document.getElementById(id)
@@ -119,17 +169,8 @@ h2{font-size:21px}
     const coordinated = typeof navigator.locks?.request === 'function'
     const validHash = value => typeof value === 'string' && /^0x[0-9a-f]{64}$/i.test(value)
     const seconds = () => Math.ceil(Number(expiry) - Date.now() / 1000)
-    const labels = {
-        paid: testInvoice ? ['Test invoice issued', 'The store received your test payment and issued a test invoice.'] : ['Payment confirmed', 'The store has confirmed your payment.'],
-        test_received: ['Test payment received', 'No goods will be delivered for this test order.'],
-        expired: ['Payment window closed', 'Do not send funds. If you already paid, contact the store with your reference.'],
-        review: ['Payment under review', 'Do not pay again. Contact the store with your reference.'],
-        partial: ['Partial payment received', 'Do not send the full amount again. Contact the store with your reference and transfer details.'],
-        submitted: ['Awaiting confirmation', 'Check your wallet for a pending request or transfer. Do not pay again.'],
-        confirming: ['Checking a transfer', 'Do not pay again. Wait for confirmation or contact the store with your reference.'],
-        unavailable: ['Status unavailable', 'Wait for verification before paying. We’ll retry automatically.'],
-        invalid: ['Invalid payment details', 'Do not pay. Contact the store with your reference.']
-    }
+    const messages = @js($messages);
+    const ltr = value => document.documentElement.dir === 'rtl' ? '\u2066' + value + '\u2069' : value
     let state = 'loading', account = '', busy = false, polling, sent = '', received = '', held = false
     let generation = 0, verified = -1, qrVisible = false
     function draw() {
@@ -146,17 +187,17 @@ h2{font-size:21px}
         byId('retry').hidden = screen !== 'unavailable'
         byId('wallet').hidden = !coordinated
         byId('wallet').disabled = busy
-        put('wallet', busy ? 'Check your wallet…' : account ? 'Switch network & pay' : 'Connect wallet')
-        put('account', !coordinated ? 'Automatic wallet payment requires Web Locks. Keep one checkout page open.' :
-            account ? 'Connected · ' + account.slice(0, 6) + '…' + account.slice(-4) : 'Connect a browser wallet to review the transfer.')
+        put('wallet', busy ? messages.check_wallet : account ? messages.switch_pay : messages.connect)
+        put('account', !coordinated ? messages.web_locks :
+            account ? messages.connected.replace(':account', ltr(account.slice(0, 6) + '…' + account.slice(-4))) : messages.connect_hint)
         if (screen !== 'loading') {
-            const [title, detail] = labels[screen] || ['Waiting for payment', '']
-            put('state', title)
-            put('headline', title)
-            put('detail', detail)
+            const key = screen === 'paid' && testInvoice ? 'test_invoice' : screen
+            put('state', messages[key])
+            put('headline', messages[key])
+            put('detail', messages[key + '_detail'] || '')
         }
         byId('received').hidden = !received
-        put('received', 'Received · ' + received + ' ' + symbol)
+        put('received', messages.received.replace(':amount', ltr(received + ' ' + symbol)))
         const s = seconds()
         put('time', screen === 'pending' ? [Math.floor(s / 60), s % 60].map(n => String(n).padStart(2, '0')).join(':') : '')
         if (validHash(sent)) {
@@ -172,10 +213,10 @@ h2{font-size:21px}
             const response = await fetch(status, {mode:'same-origin', redirect:'error', cache:'no-store', headers:{Accept:'application/json'}, signal:controller.signal})
             if (!response.ok) throw Error()
             const data = await response.json()
-            if (data.reference !== reference || !['pending', 'confirming', 'review', 'expired', ...(test ? (testInvoice ? ['paid', 'test_received'] : ['test_received']) : ['paid'])].includes(data.state) ||
+            if (data.reference !== reference || !['pending', 'confirming', 'review', 'expiring', 'expired', ...(test ? (testInvoice ? ['paid', 'test_received'] : ['test_received']) : ['paid'])].includes(data.state) ||
                 typeof data.received !== 'string' || !/^\d+\.\d{2,18}$/.test(data.received)) throw Error()
             received = /[1-9]/.test(data.received) ? data.received : ''
-            if (received || data.state === 'confirming') held = true
+            if (received || data.state === 'confirming' || data.state === 'expiring') held = true
             if (data.state === 'pending' && !received && (held || data.payable !== true)) throw Error()
             state = data.state
             verified = started
@@ -189,7 +230,7 @@ h2{font-size:21px}
         }
     }
     function poll() {
-        if (!document.hidden && ['loading', 'pending', 'confirming', 'unavailable'].includes(state)) return polling ||= check()
+        if (!document.hidden && ['loading', 'pending', 'confirming', 'expiring', 'unavailable'].includes(state)) return polling ||= check()
     }
     async function fresh() {
         if (polling) await polling
@@ -211,7 +252,7 @@ h2{font-size:21px}
         const call = (method, params = []) => provider.request({method, params})
         let attempt = ''
         try {
-            guard(provider?.request, 'Open this page in a wallet browser or transfer manually.')
+            guard(provider?.request, messages.wallet_browser)
             if (await call('eth_chainId') !== chainId) {
                 try {
                     await call('wallet_switchEthereumChain', [{chainId}])
@@ -227,11 +268,11 @@ h2{font-size:21px}
                     await call('wallet_switchEthereumChain', [{chainId}])
                 }
             }
-            const changed = 'Wallet changed. Reconnect and verify the network.'
+            const changed = messages.wallet_changed
             guard(await call('eth_chainId') === chainId && provider === window.ethereum, changed)
             if (!account) {
                 const [from] = await call('eth_requestAccounts')
-                guard(valid(from), 'Select an account in your wallet.')
+                guard(valid(from), messages.select_account)
                 const [current] = await call('eth_accounts')
                 guard(current?.toLowerCase() === from.toLowerCase() && await call('eth_chainId') === chainId &&
                     provider === window.ethereum, changed)
@@ -245,14 +286,14 @@ h2{font-size:21px}
                 data:'0xa9059cbb' + address.slice(2).toLowerCase().padStart(64, '0') + units.padStart(64, '0')
             }
             await navigator.locks.request(lock, {ifAvailable: true}, async granted => {
-                guard(granted, 'This order is open in another wallet request. Check your wallet before continuing.')
+                guard(granted, messages.wallet_busy)
                 if (!await fresh()) return
                 const checkedAt = Date.now()
                 const [current] = await call('eth_accounts')
                 const chain = await call('eth_chainId')
                 guard(current?.toLowerCase() === from.toLowerCase() && chain === chainId && provider === window.ethereum, changed)
                 guard(state === 'pending' && !polling && !held && !sent && !document.hidden && verified === generation &&
-                    seconds() > 15 && Date.now() - checkedAt < 10000, 'Recheck the order before continuing.')
+                    seconds() > 15 && Date.now() - checkedAt < 10000, messages.recheck)
                 sent = localStorage.getItem(lock)
                 if (sent) return
                 const pending = 'waiting:' + crypto.randomUUID()
@@ -262,7 +303,7 @@ h2{font-size:21px}
                 const request = call('eth_sendTransaction', [tx])
                 draw()
                 const hash = await request
-                guard(validHash(hash), 'Check your wallet for a transaction.')
+                guard(validHash(hash), messages.check_transaction)
                 sent = hash
                 if (localStorage.getItem(lock) === attempt) localStorage.setItem(lock, hash)
             })
@@ -288,9 +329,9 @@ h2{font-size:21px}
                 if (polling) await polling
                 await poll()
             }
-            if (state === 'pending') put('issue', sent ? 'Verify the transaction in your wallet before taking further action.' :
-                error?.code === 4001 ? 'Wallet request cancelled.' :
-                error instanceof WalletError ? error.message : 'Check your wallet account, network and browser storage, then reconnect.')
+            if (state === 'pending') put('issue', sent ? messages.verify_transaction :
+                error?.code === 4001 ? messages.cancelled :
+                error instanceof WalletError ? error.message : messages.reconnect)
         } finally {
             busy = false
             draw()
@@ -303,10 +344,10 @@ h2{font-size:21px}
             try {
                 if (busy || !await fresh()) return
                 await navigator.clipboard.writeText(value)
-                button.textContent = 'Copied'
+                button.textContent = messages.copied
                 setTimeout(() => { button.textContent = original }, 1600)
             } catch {
-                put('issue', 'Clipboard unavailable. Select the text and copy it manually.')
+                put('issue', messages.clipboard_unavailable)
             }
         }
     }

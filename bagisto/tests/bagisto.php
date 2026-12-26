@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -81,6 +82,9 @@ if (! $real) {
         public function snapshot(string $path, ?object $saved = null): array
         {
             config(['fixture.lastNetwork' => $this->network, 'fixture.lastTreasury' => $this->treasury]);
+            if (config('fixture.outage')) {
+                throw new RuntimeException('RPC timeout at https://rpc.example.org/private');
+            }
             if (config('fixture.unverified')) {
                 throw new UnverifiedReceipt;
             }
@@ -199,6 +203,24 @@ try {
         $method->getCart()->cart_currency_code = $currency;
         $entry = collect(Payment::getPaymentMethods())->firstWhere('method', 'stapleport');
         expectCollect($entry['method_title'] === 'Stapleport Collect' && str_contains($entry['description'], $total), 'Missing disclosure');
+        if ($case === 'paid' && $network === 'bsc' && $physical) {
+            foreach (['outage', 'unverified'] as $fault) {
+                config(['fixture.'.$fault => true]);
+                try {
+                    Payment::getRedirectUrl($cart->fresh());
+                    throw new RuntimeException('Order accepted without a verified empty address');
+                } catch (HttpResponseException $e) {
+                    $response = $e->getResponse();
+                    expectCollect($response->getStatusCode() === 503
+                        && $response->getData(true) === ['message' => trans('stapleport::app.network-error')]
+                        && ! str_contains($response->getContent(), 'rpc.example.org'), 'Invalid network error');
+                } finally {
+                    config(['fixture.'.$fault => false]);
+                }
+                expectCollect($cart->fresh()->is_active && ! DB::table('orders')->where('cart_id', $cart->id)->exists()
+                    && $product->ordered_inventories()->sum('qty') == 0, 'RPC outage left a reservation');
+            }
+        }
         $url = Payment::getRedirectUrl($cart->fresh());
         if ($physical) {
             expectCollect($product->ordered_inventories()->sum('qty') == 1, 'Expected reservation before redirect');
@@ -220,10 +242,16 @@ try {
             expectCollect(in_array(callCollect($endpoint)->getStatusCode(), [403, 404], true), 'Missing session allowed');
         }
         session()->put($key, $access);
+        if (! $real && $case === 'test_received') {
+            DB::table('orders')->where('id', $row->order_id)->update(['increment_id' => 'SHOP-00042']);
+        }
+        $number = DB::table('orders')->where('id', $row->order_id)->value('increment_id');
+        $label = trans('stapleport::app.checkout_order', ['order' => $number]);
         for ($attempt = 0; $attempt < 2; $attempt++) {
             $page = callCollect($url);
             expectCollect($page->isSuccessful() && str_contains(strtolower($page->getContent()), strtolower($row->address))
                 && str_contains($page->getContent(), $row->amount), 'Checkout details missing');
+            expectCollect(str_contains($page->getContent(), '<h1>'.e($label).'</h1>'), 'Wrong customer-facing order number');
         }
         expectCollect($payments->value('address') === $row->address, 'Retry changed address');
         if (getenv('SP_RENDER')) {
@@ -321,7 +349,7 @@ try {
                 if ($case === 'expired') {
                     $wei = '0';
                 }
-                $payments->update(['expires_unix' => time() - 10]);
+                $payments->update(['opened_unix' => time() - 1810, 'expires_unix' => time() - 10]);
             } elseif ($case === 'cancelled') {
                 app(OrderRepository::class)->cancel($row->order_id);
                 expectCollect($product->ordered_inventories()->sum('qty') == 0, 'Reservation still held after cancellation');
@@ -354,6 +382,10 @@ try {
         expectCollect(collectStatus($status)['state'] === $expected, "Replay changed $case");
         if ($expected !== 'paid') {
             $unpaid();
+            if ($case === 'expired') {
+                expectCollect($order->value('status') === 'canceled' && $product->ordered_inventories()->sum('qty') == 0,
+                    'Verified empty checkout retained its order or stock');
+            }
             if ($case === 'test_received') {
                 expectCollect($product->ordered_inventories()->sum('qty') == 1, 'Test reservation released');
                 app(OrderRepository::class)->cancel($row->order_id);

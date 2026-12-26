@@ -4,22 +4,41 @@ declare(strict_types=1);
 
 namespace Stapleport\Bagisto;
 
+use Closure;
+use Generator;
 use UnexpectedValueException;
 
 class Gateway
 {
     private const ZERO = '0x0000000000000000000000000000000000000000';
 
+    private const BSC_ENDPOINTS = [
+        'https://bsc-dataseed.bnbchain.org',
+        'https://bsc-rpc.publicnode.com',
+        'https://bsc-dataseed.defibit.io',
+        'https://bsc-dataseed.ninicoin.io',
+        'https://bsc-dataseed.nariox.org',
+        'https://bsc.nodereal.io',
+    ];
+
+    private readonly array $endpoints;
+
+    private readonly bool $discover;
+
     public readonly string $asset;
+
     public readonly string $hub;
+
     public readonly string $token;
+
     public readonly int $chainId;
+
     public readonly string $rpc;
 
     public function __construct(
         public readonly string $network,
         public readonly string $treasury,
-        string $rpc = '',
+        #[\SensitiveParameter] string $rpc = '',
     ) {
         self::check(in_array($network, ['sp-testnet', 'bsc'], true));
         $bsc = $network === 'bsc';
@@ -27,11 +46,21 @@ class Gateway
         $this->chainId = $bsc ? 56 : 78756;
         $this->hub = $bsc ? '0x16c171e909c29d86267150f004bdd26a6b0d2743' : '0xc8e7104416d30bd58782d373ec59b4d4066fc8f1';
         $this->token = $bsc ? '0x55d398326f99059ff775485246999027b3197955' : self::ZERO;
-        $this->rpc = $rpc !== '' ? $rpc : ($bsc ? 'https://bsc-dataseed.bnbchain.org' : 'https://rpc-test.stapleport.com');
         self::check((bool) preg_match('/^0x[0-9a-f]{40}$/D', $treasury)
             && ! in_array($treasury, [self::ZERO, $this->hub, $this->token], true));
-        self::check(! str_contains($this->rpc, chr(92)) && (bool) filter_var($this->rpc, FILTER_VALIDATE_URL)
-            && (bool) preg_match('~^https://[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?::[0-9]+)?(?:/[^#]*)?$~D', $this->rpc));
+
+        // The store's list replaces the public defaults, including on failure.
+        $this->discover = $rpc === '';
+        $urls = $this->discover
+            ? ($bsc ? self::BSC_ENDPOINTS : ['https://rpc-test.stapleport.com'])
+            : array_map('trim', explode(',', $rpc));
+        self::check(count($urls) <= 6);
+        foreach ($urls as $url) {
+            self::check(! str_contains($url, chr(92)) && (bool) filter_var($url, FILTER_VALIDATE_URL)
+                && (bool) preg_match('~^https://[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?::[0-9]+)?(?:[/?][^#]*)?$~D', $url));
+        }
+        $this->endpoints = array_values(array_unique($urls));
+        $this->rpc = $this->endpoints[0];
     }
 
     public static function amount(string $amount): string
@@ -51,12 +80,20 @@ class Gateway
 
     public function call(string $method, array $params): mixed
     {
-        return $this->batch([[$method, $params]])[0];
+        return $this->run(function () use ($method, $params): Generator {
+            [$chain, $result] = yield [['eth_chainId', []], [$method, $params]];
+            self::check($chain === '0x'.dechex($this->chainId));
+
+            return [$result];
+        })[0];
     }
 
-    protected function batch(array $calls): array
+    protected function run(Closure $start): array
     {
-        return Rpc::batch($this->rpc, $calls);
+        // Settings validation and payment method discovery must stay offline.
+        $first = $this->discover ? ChainList::candidates($this->chainId) : [];
+
+        return Rpc::race($this->endpoints, $start, $first);
     }
 
     private static function height(mixed $value): bool
@@ -101,13 +138,22 @@ class Gateway
     public function snapshot(string $path, ?object $saved = null): array
     {
         self::check((bool) preg_match('/^0x[0-9a-f]{64}$/D', $path));
+
+        return $this->run(fn () => $this->readSnapshot($path, $saved));
+    }
+
+    /**
+     * One generator per endpoint. All three reads stay on that endpoint.
+     */
+    private function readSnapshot(string $path, ?object $saved): Generator
+    {
         $header = static fn (string $tag) => ['eth_getBlockByNumber', [$tag, false]];
         $calls = [['eth_chainId', []], $header('finalized')];
         if ($saved) {
             self::check(self::height($saved->block ?? null) && self::digest($saved->hash ?? null));
             $calls[] = $header($saved->block);
         }
-        $results = $this->batch($calls);
+        $results = yield $calls;
         [$chain, $head] = $results;
         $block = $head['number'] ?? null;
         $hash = $head['hash'] ?? null;
@@ -137,7 +183,7 @@ class Gateway
             $calls[] = $code($this->token);
             $calls[] = $read($this->token, '0x313ce567');
         }
-        $reads = $this->batch($calls);
+        $reads = yield $calls;
         $wallet = self::words($reads[2], 1)[0];
         $address = '0x'.substr($wallet, 24);
         self::check($wallet === self::word(substr($address, 2))
@@ -157,7 +203,8 @@ class Gateway
                 self::word('20'), self::word('1'), self::word('20'), self::word('40'), $row[11], self::word('1'),
             ] && $row[11] !== str_repeat('f', 64));
             self::check($received === bcadd($balance, $swept, 0));
-            $after = $this->batch([$header($block)])[0];
+            // Never let another provider's zero mask an observed, unverified payment.
+            [$after] = yield ($received === '0' ? 'empty' : 'receipt') => [$header($block)];
             self::check(($after['number'] ?? null) === $block && ($after['hash'] ?? null) === $hash
                 && ($after['timestamp'] ?? null) === $timestamp);
         } catch (\Throwable $error) {

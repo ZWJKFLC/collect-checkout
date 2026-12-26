@@ -1,5 +1,6 @@
 <?php
 
+use Stapleport\Bagisto\ChainList;
 use Stapleport\Bagisto\Gateway;
 use Stapleport\Bagisto\Quote;
 use Stapleport\Bagisto\Rpc;
@@ -7,7 +8,7 @@ use Stapleport\Bagisto\UnverifiedReceipt;
 
 require __DIR__.'/../src/UnverifiedReceipt.php';
 require __DIR__.'/../src/Rpc.php';
-
+require __DIR__.'/../src/ChainList.php';
 require __DIR__.'/../src/Gateway.php';
 require __DIR__.'/../src/Quote.php';
 
@@ -47,13 +48,18 @@ function word(string $value): string
 final class FixtureGateway extends Gateway
 {
     public array $replies;
+
     public array $requests = [];
 
-    protected function batch(array $calls): array
+    protected function run(Closure $start): array
     {
-        $this->requests[] = $calls;
+        $read = $start();
+        while ($read->valid()) {
+            $this->requests[] = $read->current();
+            $read->send(array_shift($this->replies));
+        }
 
-        return array_shift($this->replies);
+        return $read->getReturn();
     }
 }
 
@@ -118,6 +124,12 @@ foreach ([$gateway->hub, $gateway->token, '0x'.str_repeat('0', 40), '0xabc'] as 
 foreach (['http://rpc.example.org', 'https://user@rpc.example.org', 'https://rpc.example.org/#x'] as $bad) {
     rejects(fn () => new Gateway('bsc', $owner, $bad));
 }
+$private = 'https://one.example.org/v1/key';
+$pool = new Gateway('bsc', $owner, $private.', https://two.example.org/?key=abc');
+Gateway::check($pool->rpc === $private);
+foreach ([$private.',', $private.',http://two.example.org', implode(',', array_fill(0, 7, $private))] as $bad) {
+    rejects(fn () => new Gateway('bsc', $owner, $bad));
+}
 $reply = ['jsonrpc' => '2.0', 'id' => 1, 'result' => 'first'];
 $second = ['id' => 2, 'result' => 'second'] + $reply;
 Gateway::check(Rpc::decode(json_encode([$second, $reply]), 2) === ['first', 'second']);
@@ -127,6 +139,26 @@ foreach ([$reply, ['id' => '2'] + $second, ['error' => null] + $second, ['result
 }
 rejects(fn () => Rpc::decode('[]', 1));
 rejects(fn () => Rpc::decode('invalid', 1));
+$seed = 'https://bsc-dataseed2.bnbchain.org';
+$node = 'https://bsc-rpc.publicnode.com';
+$sp = 'https://rpc-test.stapleport.com';
+$directory = [
+    ['chainId' => 56, 'rpc' => [
+        strtoupper($seed).'/', ['url' => $seed], ['url' => $node, 'tracking' => 'none'],
+        $sp, null, [], ['url' => []], 0, 'http://bsc-dataseed.bnbchain.org',
+        'https://127.0.0.1', 'https://bsc-dataseed5.bnbchain.org', 'https://key@bsc-rpc.publicnode.com',
+        $node.'?key=1', $node.':443', $node.'.example.org', $node.'/#', $node.'/{KEY}', $node."\n",
+    ]],
+    ['chainId' => 78756, 'rpc' => [$seed, $sp.'/']],
+    ['chainId' => '56', 'rpc' => [$node]],
+    ['chainId' => 1, 'rpc' => [$seed]],
+];
+Gateway::check(ChainList::parse(json_encode($directory)) === [56 => [$seed, $node], 78756 => [$sp]]);
+foreach (['{', '{}', '[null]', '[{"chainId":56,"rpc":{}}]', str_repeat(' ', 4194304).json_encode($directory),
+    '['.str_repeat('[],', 50000).json_encode($directory[0]).']'] as $invalid) {
+    Gateway::check(ChainList::parse($invalid) === []);
+}
+echo "PASS ChainList network isolation, URL filtering, deduplication and input limits\n";
 echo "PASS finalized snapshots, cumulative receipts, invalid RPC, exact amounts and EUR conversion\n";
 
 if (in_array('--live', $argv, true)) {

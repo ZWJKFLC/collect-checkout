@@ -29,6 +29,10 @@ final class Sweep
             'chain' => $gateway->chainId,
             'treasury' => $gateway->treasury,
             'hub' => $gateway->hub,
+            'collectLogic' => match ($gateway->chainId) {
+                56 => '0xf9529450a9f48acbe94796bf5ebf1d0c44f638e9',
+                78756 => '0x9b894fb82af211dc4fcddbca38471e7a2aa7c95f',
+            },
             'token' => $gateway->token,
             'asset' => strtoupper($gateway->asset),
         ];
@@ -51,12 +55,12 @@ button:disabled{background:#e0e8eb;color:#526672;cursor:default}
 @media(max-width:36rem){dl{display:block}dd{margin-bottom:.6rem}button{width:100%}}
 </style>
 <main>
-<h1>Manual sweep</h1>
+<h1>Manual sweep · collectLean</h1>
 <p id="network"></p>
 <dl id="order"></dl>
 <details><summary>Contract and channel details</summary><dl id="details"></dl></details>
-<p>Check the treasury and contract against your store settings. The contract sweeps the entire channel balance at execution. A later deposit, another sweep or a fee change can affect the outcome.</p>
-<p>The signing wallet pays network gas separately, even on a revert. There is no gas reimbursement. Never enter a private key or seed phrase here.</p>
+<p>Check the treasury and contract against your store settings. This call sends the full channel balance to the treasury with zero protocol fee and no gas reimbursement. The signer pays network gas separately, even if the transaction fails.</p>
+<p>Later deposits, another sweep or a contract upgrade can change the result. Never enter a private key or seed phrase here.</p>
 <dl id="estimate"></dl>
 <button id="preview">Connect &amp; simulate</button>
 <button id="send" disabled>Review sweep in wallet</button>
@@ -72,8 +76,9 @@ const chainId = '0x' + config.chain.toString(16)
 const word = value => value.slice(2).padStart(64, '0')
 const owner = word(config.treasury)
 const path = word(config.path)
-const data = '0x08f9d24c' + [word('0x20'),owner,word('0x40'),word('0x1'),word('0x20'),
-    word(config.token),word('0x40'),word('0x1'),path].join('')
+const collectLean = '0xd8af2e8f'
+const data = collectLean + [owner,word(config.token),word('0xc0'),
+    word('0x0'),word('0x0'),word('0x0'),word('0x1'),path].join('')
 const scale = 10n ** 18n
 function amount(value, symbol = config.asset) {
     const decimal = (value % scale).toString().padStart(18,'0').replace(/0+$/, '')
@@ -91,7 +96,7 @@ function display(id, rows) {
 }
 el('network').textContent = config.chain === 56 ? 'BNB Smart Chain · 56 · Real funds' : 'Stapleport Testnet · 78756 · Test funds only'
 display('order', {Reference: config.reference, Channel: config.address, Treasury: config.treasury, 'Finalized balance': amount(BigInt(config.balance))})
-display('details', {Contract: config.hub, Asset: config.chain === 56 ? config.token : 'Native USDSP', Path: config.path, 'Call data': data})
+display('details', {Contract: config.hub, 'Expected logic': config.collectLogic, Asset: config.chain === 56 ? config.token : 'Native USDSP', Path: config.path, 'Call data': data})
 function check(ok, reason = 'Invalid wallet RPC response. Check your network and retry.') {
     if (!ok) throw new Error(reason)
 }
@@ -129,21 +134,18 @@ async function simulate(from) {
         ? (await read('0x70a08231' + word(config.address), 1, config.token))[0]
         : quantity(await rpc('eth_getBalance', [config.address, block]))
     check(gross > 0n && gross === BigInt(config.balance), 'Channel balance changed. Check prior sweeps and regenerate this page.')
-    const [exempt] = await read('0x141a492d' + owner, 3)
-    const rates = await read('0x69c8edc1', 5)
-    check(exempt <= 1n && rates.slice(0,3).every(rate => rate <= scale))
-    const fee = exempt ? 0n : rates.slice(0,3).reduce((sum, rate) => sum + gross * rate / scale, 0n)
-    check(fee < gross, 'No net funds to sweep.')
+    const [logic] = await read('0x9ccfa66f' + collectLean.slice(2).padEnd(64, '0'), 1)
+    check(logic === BigInt(config.collectLogic), 'The collectLean contract has changed or is unavailable. Stop and verify the deployment before upgrading the plugin.')
     const tx = {from, to: config.hub, value: '0x0', data}
     check(await rpc('eth_call', [tx, 'latest']) === '0x', 'Unexpected sweep simulation result.')
     const gas = quantity(await rpc('eth_estimateGas', [tx]))
     const price = quantity(await rpc('eth_gasPrice'))
     const cost = gas * price
     check(gas > 0n)
-    display('estimate', {Signer: from, 'Protocol fee': amount(fee), 'Treasury net': amount(gross - fee),
+    display('estimate', {Signer: from, 'Protocol fee': amount(0n), 'Treasury net': amount(gross),
         'Estimated gas': gas + ' units', 'Network cost': amount(cost, native)})
     check(quantity(await rpc('eth_getBalance', [from, 'latest'])) >= cost, 'Insufficient ' + native + ' for gas.')
-    return {tx, fee, cost}
+    return {tx, cost}
 }
 let quote
 let busy = false
@@ -162,7 +164,7 @@ async function run(send) {
         const from = await identity(send ? 'eth_accounts' : 'eth_requestAccounts')
         const next = await simulate(from)
         check(from === await identity('eth_accounts'), 'Wallet changed. Simulate again.')
-        if (!send || previous.tx.from !== from || previous.fee !== next.fee || previous.cost < next.cost) {
+        if (!send || previous.tx.from !== from || previous.cost < next.cost) {
             quote = next
             status.textContent = send ? 'Estimate or account changed. Review the new figures before continuing.' : 'Simulation passed. Review the estimates and verify the final gas charge in your wallet.'
             return

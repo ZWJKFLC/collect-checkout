@@ -8,62 +8,98 @@ use Throwable;
 
 final class Controller
 {
+    /**
+     * Keep checkout details out of caches and referrers.
+     */
     private const HEADERS = [
         'Cache-Control' => 'no-store, private',
         'Referrer-Policy' => 'no-referrer',
         'X-Content-Type-Options' => 'nosniff',
     ];
 
-    private function allowed(Request $request, string $reference): bool
-    {
-        return $request->isSecure() && $request->method() === 'GET'
-            && config('stapleport.enabled') === true
-            && $request->session()->get('stapleport.'.$reference) === true;
-    }
+    /**
+     * Share the same authorization and settlement checks across both endpoints.
+     */
+    public function __construct(private ResumePayment $resume) {}
 
+    /**
+     * Render the original checkout or a status message without the payment address.
+     */
     public function checkout(Request $request, string $reference): Response
     {
-        if (! $this->allowed($request, $reference)) {
-            return response('Unavailable', 403, self::HEADERS);
-        }
-
         try {
-            $payment = app(Settlement::class)->refresh($reference);
-            if ($payment->state === 'confirming' || ($payment->state === 'pending' && $payment->received !== '0')) {
-                return response('A transfer was detected. Do not pay again. Reload to check or contact the store with reference '.e($reference).'.', 200, self::HEADERS);
+            $payment = $this->resume->refresh($request, $reference);
+
+            if (! $payment) {
+                return $this->message(trans('stapleport::app.unavailable'), 403);
             }
-            if ($payment->state !== 'pending') {
-                return response('Payment status is '.e($payment->state).'. Do not pay again. Check your order with the store.', 200, self::HEADERS);
+
+            if (! ResumePayment::payable($payment)) {
+                return $this->closed($payment);
             }
+
             $nonce = base64_encode(random_bytes(20));
-            $statusUrl = route('stapleport.status', $reference, false);
-            $storeUrl = url('/');
+            $statusUrl = ResumePayment::localPath(route('stapleport.status', $reference));
+            $storeUrl = rtrim(ResumePayment::localPath(url('/')), '/').'/';
 
             return response()->view('stapleport::checkout', compact('payment', 'nonce', 'statusUrl', 'storeUrl'), 200, self::HEADERS + [
                 'Content-Security-Policy' => "default-src 'none'; connect-src 'self'; img-src data:; style-src 'nonce-$nonce'; script-src 'nonce-$nonce'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
             ]);
         } catch (Throwable) {
-            return response('Checkout unavailable. Retry this page. Do not place a second order.', 503, self::HEADERS);
+            return $this->message(trans('stapleport::app.checkout-unavailable'), 503);
         }
     }
 
+    /**
+     * Poll this order without issuing any new payment authorization.
+     */
     public function status(Request $request, string $reference): Response
     {
-        if (! $this->allowed($request, $reference)) {
-            return response('Unavailable', 403, self::HEADERS);
-        }
-
         try {
-            $row = app(Settlement::class)->refresh($reference);
+            $row = $this->resume->refresh($request, $reference);
+
+            if (! $row) {
+                return $this->message(trans('stapleport::app.unavailable'), 403);
+            }
+
             $value = bcdiv($row->received, '1000000000000000000', 18);
             $received = bccomp($value, bcadd($value, '0', 2), 18) === 0 ? bcadd($value, '0', 2) : rtrim($value, '0');
 
             return response()->json([
-                'reference' => $row->reference, 'state' => $row->state, 'received' => $received,
-                'payable' => $row->state === 'pending' && $row->received === '0' && $row->expires_unix > time() + 15,
+                'reference' => $row->reference,
+                'state' => $row->state,
+                'received' => $received,
+                'payable' => ResumePayment::payable($row),
             ], 200, self::HEADERS);
         } catch (Throwable) {
             return response()->json(['retry' => true], 503, self::HEADERS);
         }
+    }
+
+    /**
+     * Reuse the checkout's translated payment states when an address must stay hidden.
+     */
+    private function closed(object $payment): Response
+    {
+        $state = match ($payment->state) {
+            'paid' => $payment->network === 'sp-testnet' ? 'test_invoice' : 'paid',
+            'pending' => $payment->received === '0' ? 'expired' : 'partial',
+            'expired', 'expiring', 'confirming', 'review', 'test_received' => $payment->state,
+            default => 'invalid',
+        };
+
+        return $this->message(implode("\n\n", [
+            trans('stapleport::app.checkout_'.$state),
+            trans('stapleport::app.checkout_'.$state.'_detail'),
+            trans('stapleport::app.checkout_reference', ['reference' => $payment->reference]),
+        ]), 200);
+    }
+
+    /**
+     * Send translated text without interpreting any substitutions as HTML.
+     */
+    private function message(string $text, int $status): Response
+    {
+        return response($text, $status, self::HEADERS + ['Content-Type' => 'text/plain; charset=UTF-8']);
     }
 }
