@@ -1,5 +1,5 @@
-import { getAddress, id, ZeroAddress } from 'ethers'
-import { assert, automatic, createDemo, isTest, validate, validHash, verifyDemo } from '../network.js'
+import { getAddress, id, parseUnits, ZeroAddress } from 'ethers'
+import { assert, createDemo, isTest, request, validate, validHash, verifyDemo } from '../network.js'
 
 export const amount = '1.00'
 const orderKey = 'collect:shop:order:v1'
@@ -16,7 +16,19 @@ const validOrder = a => {
   return Object.freeze({id: orderId, channel, path, address, treasury, amount: price, chainId, symbol, token, expiresAt})
 }
 
-export function trial({session, storage, locks, visible, render, create = createDemo, verify = verifyDemo, pay = automatic}) {
+async function payFromFaucet(invoice, _recheck, reserve) {
+  // payOnce has just checked the live order under the cross-tab lock.
+  const order = validOrder(invoice)
+  const target = getAddress(order.address)
+  reserve()
+  const receipt = await request('https://faucet.stapleport.com/v1/claim/amount', {
+    chainId: 78756, asset: ZeroAddress, target, amount
+  })
+  assert(receipt.status === 'sent' && receipt.amountBase === String(parseUnits(amount)) && validHash(receipt.txHash))
+  return receipt.txHash
+}
+
+export function trial({session, storage, locks, visible, render, create = createDemo, verify = verifyDemo, pay = payFromFaucet}) {
   let invoice, state = 'ready', message = '', stage = '', tx = '', locked = false, busy = false
   let nextCheck = 0, freshUntil = 0, errors = 0
   function remember() {

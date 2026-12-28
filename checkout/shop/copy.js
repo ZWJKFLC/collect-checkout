@@ -26,7 +26,7 @@ export function copy(zh) {
     notice: t('Free test coins only. Transactions are public. The code has no value and cannot be redeemed.','仅用免费测试币，交易公开可查。示例码无价值，不能兑换。'),
     more: t('What does this test prove?','这次体验能验证什么？'),
     technical: t('Each order gets its own Collect address. The page checks the order and the exact amount on the finalized SP chain before showing a sample code. The code is generated in your browser. This demo has no store backend, real inventory or merchant payout. Keep real fulfillment on your server.','每笔订单有独立 Collect 地址。页面核对订单和 SP 测试链最终确认的实收金额，足额后在本页生成示例码。体验不连接商户后台、不占真实库存，也不验证商户净到账。真实商品应由商家服务端核验后交付。'),
-    privacy: t('The faucet funds a temporary wallet in this tab. Its key stays in memory. Your browser keeps the public order in this tab and a submission marker for other tabs. Refreshing checks the same order until it expires. Never send money to a demo address.','水龙头给本页的临时钱包发币，私钥只在内存中使用。浏览器在当前标签保存公开订单，另存提交标记防止跨页重复付款。过期前刷新会重查原单。请勿向演示地址转入真实资产。'),
+    privacy: t('The testnet faucet sends 1 USDSP straight to your order. No wallet is created in your browser. This tab keeps the public order and shares a submission marker with other tabs to prevent repeat payments. Refreshing rechecks the order until it expires. Never send real funds to a demo address.','测试链水龙头直接向订单地址发送 1 USDSP，浏览器无需创建钱包。当前标签页保存公开订单，其他标签页可读取提交标记以防重复付款。过期前刷新会重查原单。请勿向演示地址转入真实资产。'),
     source: t('Read the demo source ↗','看体验页源码 ↗'),
     back: t('Try the standard checkout','体验普通收银台'),
     share: t('Copy demo link','复制体验链接')
@@ -34,10 +34,10 @@ export function copy(zh) {
   const states = {
     ready: [t('Try one sale','先创建一笔订单'), t('Create an order for this pass. Then use the faucet to pay with free test coins.','这张通行证有独立的测试收款地址。建单后就能用水龙头领免费测试币。')],
     creating: [t('Creating your order…','正在创建订单…'), t('Collect is assigning a new test address. No payment has been sent.','Collect 正在分配本单的测试收款地址，还没有发起付款。')],
-    pending: [t('Try the buyer’s checkout','现在当一次买家'), t('One click funds a temporary test wallet and sends exactly 1 USDSP. Keep this tab open.','点下方按钮，水龙头会给临时测试钱包发币，再从中付出 1 USDSP。请保持本页打开。')],
+    pending: [t('Try the buyer’s checkout','现在当一次买家'), t('Tap below to send 1 free test USDSP from the faucet to this order. Keep this tab open.','点下方按钮，水龙头会直接向这笔订单支付 1 USDSP 测试币。请保持本页打开。')],
     checking: [t('Checking the order…','正在核对订单…'), t('Checking the payment address, amount and time limit.','正在核对收款地址、应付金额和有效期。')],
-    funding: [t('Getting free test coins…','正在从水龙头领币…'), t('Keep this tab open while the temporary wallet is funded.','请保持本页打开，等待临时测试钱包收到免费测试币。')],
-    sending: [t('Sending 1 USDSP…','正在试付 1 USDSP…'), t('The temporary wallet is sending the exact order amount. No further action is needed.','临时测试钱包正在按订单金额付款，无需再次操作。')],
+    funding: [t('Preparing the test payment…','正在准备试付…'), t('We’re checking the order address and amount.','正在核对订单地址与金额。')],
+    sending: [t('Sending 1 USDSP…','正在试付 1 USDSP…'), t('The faucet is paying this order directly. No further action is needed.','水龙头正在直接向订单地址付款，无需再次操作。')],
     confirming: [t('Waiting for confirmation','等待链上确认'), t('We’re checking the order and the finalized on-chain receipt automatically. Please don’t pay again.','页面会自动核对订单与链上最终确认的实收金额。请勿重复付款。')],
     test_paid: [t('1 USDSP confirmed','已确认收到 1 USDSP'), t('Your demo code is on the pass. Refresh before expiry to check the same order and see the same code.','通行证上已显示示例码。过期前可刷新页面，重新验款后仍会拿到同一个码。')],
     review: [t('Amount doesn’t match','实收金额不符'), t('No code was issued. Do not send another payment for this order.','这笔订单不发码，请勿继续转账。')],

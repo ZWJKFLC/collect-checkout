@@ -2,7 +2,9 @@
 
 ## One-product Shop demo
 
-On 2026-12-28, a local browser running the [Shop demo](https://zwjkflc.github.io/collect-checkout/shop/?lang=en) created one 1 USDSP order on Stapleport Testnet (78756). The standard faucet funded a temporary test wallet in memory. The wallet [sent exactly 1 USDSP](https://blockscan-test.stapleport.com/tx/0xa82ef8d0381c3370153ae5744fef848e7c37e3f92ab832d3df211acb4e954776) to that order. Three reloads verified the original order and revealed the same sample code. Only one payment was submitted.
+On 2026-12-28 the [Shop demo](https://zwjkflc.github.io/collect-checkout/shop/?lang=en) used the [SP testnet faucet](https://faucet.stapleport.com/app/?chainId=78756) to pay one order directly. A mobile-size browser preview created a fresh order and made one request to `POST /v1/claim/amount`. The [faucet transaction](https://blockscan-test.stapleport.com/tx/0x9305996647e4a48e4432081854b6b04b6396ccc57c9f5a0a71eee270ee0b952a) in block 2157 recorded a single distribution of 1 USDSP. The receiving balance rose from 0 to 1 USDSP. The browser signed no transaction. Three reloads and a language change showed the same demo code with no further payment.
+
+The initial Pages version used the standard faucet and a temporary wallet for [a separate 1 USDSP test](https://blockscan-test.stapleport.com/tx/0x36c011e46e38e6b340325443bbedbe6d679bb26b60c12c7a255617a2e75a382d). The Shop page now requests the exact amount only. It never retries an uncertain submission or falls back to the default claim. The standard checkout's independent test flow still uses its own temporary wallet.
 
 The page checks the order ID, chain, native asset, treasury, channel, receiving address, exact amount, expiry and finalized on-chain receipt. A pending order or mismatched amount releases no code. The demo code is a browser-generated illustration. It cannot be redeemed and uses no inventory. A real shop must verify receipts and assign stock on its own server. This exercise does not test merchant payout, refunds or settlement.
 

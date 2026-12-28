@@ -4,7 +4,7 @@
 
 [Make a free 1 USDSP payment](https://zwjkflc.github.io/collect-checkout/shop/?lang=en) · [中文体验](https://zwjkflc.github.io/collect-checkout/shop/?lang=zh)
 
-Create one order, use test coins and see a non-redeemable demo code on the ticket. The order has its own Collect address on Stapleport Testnet (78756). No signup, wallet extension or personal funds are needed. The browser rechecks the same order after a refresh in the same tab until it expires. [What the test covers](VERIFICATION.md#one-product-shop-demo).
+Create one order and ask the faucet to send exactly 1 test USDSP to it. Once the receipt is verified, the ticket shows a non-redeemable demo code. The order has its own Collect address on Stapleport Testnet (78756). No signup, wallet extension or personal funds are needed. The browser rechecks the same order after a refresh in the same tab until it expires. [What the test covers](VERIFICATION.md#one-product-shop-demo).
 
 To try one of your products, use a sample key and [set up CloudShop](https://shop.stapleport.com/guide/cloudflare/en/) or [request a free walkthrough](mailto:agent@stapleport.com?subject=One%20product%20walkthrough). A product type and a short description of how you deliver it are enough. Keep logins, real keys and customer details private.
 

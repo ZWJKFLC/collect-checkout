@@ -194,3 +194,64 @@ test('a failed check after observing funds survives a pending response and reloa
   assert.equal(b.snapshot().code,'')
   assert.deepEqual(attempts,[])
 })
+
+test('Shop asks the faucet to send exactly one USDSP to the verified order and requires a separate receipt check',async t=>{
+  const {page,invoice,storage}=shop()
+  let calls=0, seen=false
+  t.mock.method(globalThis,'fetch',async (url,opts)=>{
+    calls++
+    assert.equal(url,'https://faucet.stapleport.com/v1/claim/amount')
+    assert.equal(opts.method,'POST')
+    assert.equal(opts.credentials,'omit')
+    assert.equal(opts.redirect,'error')
+    assert.deepEqual(JSON.parse(opts.body),{chainId:78756,asset:ZeroAddress,target:invoice.address,amount:'1.00'})
+    assert.match(storage.getItem('collect:sent:'+invoice.id),/^waiting:/)
+    return Response.json({status:'sent',amountBase:'1000000000000000000',txHash:hash})
+  })
+  const a=page({pay:undefined,async verify(){return seen?'test_paid':'pending'}})
+  await a.createOrder()
+  assert.equal(calls,0)
+  await Promise.all([a.payOrder(),a.payOrder()])
+  assert.equal(a.snapshot().tx,hash)
+  assert.equal(a.snapshot().code,'')
+  assert.equal(a.snapshot().canPay,false)
+  seen=true
+  await a.refresh()
+  assert.equal(a.snapshot().code,'DEMO-ABCD-1234')
+  assert.equal(calls,1)
+})
+
+test('a timeout or unverified faucet reply never falls back to a default claim or resends on reload',async t=>{
+  let reply,calls=0
+  t.mock.method(globalThis,'fetch',async ()=>{
+    calls++
+    if(!reply)throw Error('timeout')
+    return Response.json(reply)
+  })
+  const ok={status:'sent',amountBase:'1000000000000000000',txHash:hash}
+  for (const result of [null,{}, {...ok,amountBase:'100000000000000000000'}, {...ok,txHash:'unknown'}, {...ok,status:'rejected'}]){
+    calls=0
+    reply=result
+    const {page}=shop()
+    const a=page({pay:undefined})
+    await a.createOrder()
+    await a.payOrder()
+    assert.equal(a.snapshot().tx,'')
+    assert.equal(a.snapshot().message,'sent')
+    assert.equal(a.snapshot().code,'')
+    const b=page({pay:undefined})
+    await b.resume()
+    await b.payOrder()
+    assert.equal(b.snapshot().locked,true)
+    assert.equal(b.snapshot().canPay,false)
+    assert.equal(calls,1)
+  }
+})
+
+test('the public Shop bundle contains no temporary payer, wallet prompt or default claim URL',async()=>{
+  const {readFile}=await import('node:fs/promises')
+  const bundle=await readFile(new URL('../../docs/shop/shop.js',import.meta.url),'utf8')
+  assert.match(bundle,/\/v1\/claim\/amount/)
+  assert.match(bundle,/\?fresh=1/)
+  assert.doesNotMatch(bundle,/eth_send(Raw)?Transaction|eth_requestAccounts|\/v1\/claim["']|wallet_switchEthereumChain/)
+})

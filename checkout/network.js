@@ -50,7 +50,10 @@ export function recent(day) {
 }
 export async function createDemo(amount) {
   await chain()
-  const treasury = computeAddress(new SigningKey(randomBytes(32)).publicKey)
+  // Use a public beneficiary for Shop. Its USDSP test orders need no signing key.
+  const treasury = typeof SHOP_DEMO !== 'undefined' && SHOP_DEMO
+    ? getAddress(hexlify(randomBytes(20)))
+    : computeAddress(new SigningKey(randomBytes(32)).publicKey)
   const channel = hexlify(randomBytes(16)).slice(2)
   const path = id(channel)
   const address = await read('getwalletadd',[treasury,path],'latest')
