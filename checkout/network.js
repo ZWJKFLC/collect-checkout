@@ -69,7 +69,7 @@ function checkDemo(a,o) {
   return o.status
 }
 export async function verifyDemo(a, observe=()=>{}) {
-  const res = await request(api+'/'+a.id)
+  const res = await request(typeof SHOP_DEMO !== 'undefined' && SHOP_DEMO ? api+'/'+a.id+'?fresh=1' : api+'/'+a.id)
   assert(res.success)
   const state = checkDemo(a,res.order)
   if (Date.now() >= a.expiresAt || state === 'expired') return 'expired'

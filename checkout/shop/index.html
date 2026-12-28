@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; connect-src https://api.stapleport.com https://rpc-test.stapleport.com https://faucet.stapleport.com">
+<meta name="theme-color" content="#f4f5ee">
+<title>Try a test payment and get a demo code | Stapleport Shop</title>
+<meta name="description" content="Try a digital sale with 1 free USDSP on Stapleport Testnet. See payment verification and a sample code, without a wallet app or real money.">
+<link rel="canonical" href="https://zwjkflc.github.io/collect-checkout/shop/">
+<link rel="icon" type="image/svg+xml" href="mark.svg">
+<link rel="stylesheet" href="shop.css">
+<script defer src="shop.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><img src="mark.svg" width="30" height="30" alt="">Stapleport<span id="brand"></span></div>
+  <button id="language" lang="zh-Hans">中文</button>
+</header>
+<main>
+  <h1 id="headline">Pay with test coins. Get a demo code.</h1>
+  <p id="sub">Free to try. No sign-up, wallet app or real money.</p>
+  <section class="checkout" aria-labelledby="stepTitle">
+    <div class="ticket">
+      <div class="topline"><span id="net">SP Testnet · 78756</span><span class="count" id="count"></span></div>
+      <div class="print">
+        <svg class="engraving" viewBox="0 0 412 182" role="presentation" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <g id="spiral" fill="none" stroke="currentColor" stroke-width="0.85">
+              <ellipse rx="126" ry="54"/>
+              <ellipse rx="126" ry="54" transform="rotate(5)"/>
+              <ellipse rx="126" ry="54" transform="rotate(10)"/>
+              <ellipse rx="126" ry="54" transform="rotate(15)"/>
+              <ellipse rx="126" ry="54" transform="rotate(20)"/>
+              <ellipse rx="126" ry="54" transform="rotate(25)"/>
+            </g>
+          </defs>
+          <g transform="translate(300 97)">
+            <use href="#spiral"/><use href="#spiral" transform="rotate(30)"/><use href="#spiral" transform="rotate(60)"/>
+            <use href="#spiral" transform="rotate(90)"/><use href="#spiral" transform="rotate(120)"/><use href="#spiral" transform="rotate(150)"/>
+            <circle r="48" stroke="currentColor" stroke-dasharray="1 4" stroke-width="4" fill="none"/>
+            <g fill="none" stroke="#daff9d" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round" transform="rotate(-45)">
+              <circle cx="14" r="13"/><circle cx="18" cy="-1" r="1.5" fill="#daff9d" stroke="none"/>
+              <path d="M0 0H-26V10M-16 0v7"/>
+            </g>
+          </g>
+        </svg>
+        <div><span id="item">Demo pass</span><b>1 <small>USDSP</small></b></div>
+      </div>
+      <div class="stub">
+        <span id="stubTitle">Sample code</span>
+        <code id="code" aria-hidden="true">••••-••••-••••</code>
+        <span id="stubText">Only shown after payment is confirmed.</span>
+      </div>
+    </div>
+    <div class="steps">
+      <ol>
+        <li id="s0"><span></span><b id="label0"></b></li>
+        <li id="s1"><span></span><b id="label1"></b></li>
+        <li id="s2"><span></span><b id="label2"></b></li>
+      </ol>
+      <div role="status" aria-live="polite" aria-atomic="true">
+        <h2 id="stepTitle">Create a sample order</h2>
+        <p id="hint">The test order is separate from any store. This demo cannot issue a real license.</p>
+      </div>
+      <p id="message" role="alert" hidden></p>
+      <button class="primary" id="start" hidden></button>
+      <button class="primary" id="pay" hidden></button>
+      <button class="primary" id="refresh" hidden></button>
+      <a class="primary" id="help" hidden></a>
+      <div class="meta">
+        <a id="receipt" target="_blank" rel="noreferrer" hidden></a>
+        <button id="again" hidden></button>
+        <time id="time"></time>
+      </div>
+      <noscript>Enable JavaScript in your browser to run the test. 请启用 JavaScript 后再试。</noscript>
+    </div>
+  </section>
+  <p class="notice" id="notice"></p>
+  <section class="next" aria-labelledby="merchant">
+    <div>
+      <h2 id="merchant"></h2>
+      <p id="offer"></p>
+      <a id="email"></a>
+    </div>
+    <div id="links">
+      <a id="shop" href="https://shop.stapleport.com/guide/cloudflare/en/" target="_blank" rel="noreferrer"></a>
+      <a id="collect" href="https://collect.stapleport.com/quickstart/en/#test" target="_blank" rel="noreferrer"></a>
+    </div>
+  </section>
+  <details>
+    <summary id="more"></summary>
+    <p id="technical"></p>
+    <p id="privacy"></p>
+    <a id="source" href="https://github.com/ZWJKFLC/collect-checkout/tree/main/checkout/shop" target="_blank" rel="noreferrer"></a>
+  </details>
+</main>
+<footer>
+  <a href="../" id="back"></a>
+  <button id="share"></button>
+  <a id="fallback" hidden></a>
+</footer>
+</body></html>

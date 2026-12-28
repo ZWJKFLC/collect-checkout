@@ -1,5 +1,15 @@
 # Collect checkout
 
+## Try one digital product
+
+[Make a free 1 USDSP payment](https://zwjkflc.github.io/collect-checkout/shop/?lang=en) · [中文体验](https://zwjkflc.github.io/collect-checkout/shop/?lang=zh)
+
+Create one order, use test coins and see a non-redeemable demo code on the ticket. The order has its own Collect address on Stapleport Testnet (78756). No signup, wallet extension or personal funds are needed. The browser rechecks the same order after a refresh in the same tab until it expires. [What the test covers](VERIFICATION.md#one-product-shop-demo).
+
+To try one of your products, use a sample key and [set up CloudShop](https://shop.stapleport.com/guide/cloudflare/en/) or [request a free walkthrough](mailto:agent@stapleport.com?subject=One%20product%20walkthrough). A product type and a short description of how you deliver it are enough. Keep logins, real keys and customer details private.
+
+## Try the checkout
+
 [Try the checkout with free test coins](https://zwjkflc.github.io/collect-checkout/)
 
 Create a sample €9.90 order, then choose **Pay with free coins**. No extension or signup is needed. The browser creates a one-use test wallet in memory, requests free USDSP and sends the exact amount to a fresh Collect address. The demo checks the order API and the finalized SP contract receipt. It has no merchant credentials and no connection to store inventory. Transactions are public, and these coins have no cash value. Keep this tab open until confirmation.

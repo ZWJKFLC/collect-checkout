@@ -1,5 +1,13 @@
 # Stapleport Testnet payment checks
 
+## One-product Shop demo
+
+On 2026-12-28, a local browser running the [Shop demo](https://zwjkflc.github.io/collect-checkout/shop/?lang=en) created one 1 USDSP order on Stapleport Testnet (78756). The standard faucet funded a temporary test wallet in memory. The wallet [sent exactly 1 USDSP](https://blockscan-test.stapleport.com/tx/0xa82ef8d0381c3370153ae5744fef848e7c37e3f92ab832d3df211acb4e954776) to that order. Three reloads verified the original order and revealed the same sample code. Only one payment was submitted.
+
+The page checks the order ID, chain, native asset, treasury, channel, receiving address, exact amount, expiry and finalized on-chain receipt. A pending order or mismatched amount releases no code. The demo code is a browser-generated illustration. It cannot be redeemed and uses no inventory. A real shop must verify receipts and assign stock on its own server. This exercise does not test merchant payout, refunds or settlement.
+
+Rebuild with `npm run build` from `checkout/`. The Shop route and its entry link belong to the public Pages build only. The hosted merchant checkout excludes them.
+
 See [direct Bagisto verification](bagisto/README.md#verification) for the independent RPC version. The Bagisto EPay results below cover the earlier adapter.
 
 On 2026-12-19 we exercised order creation through adapter probes and isolated EPay 0.1.0 instances, then sent free native USDSP on chain 78756. These are protocol checks. They do not cover an end-to-end purchase in every storefront. Each row below reached Collect `test_paid`, EPay status 0, and zero notification attempts. No mainnet transfers were made.
