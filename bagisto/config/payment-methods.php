@@ -11,6 +11,8 @@ return [
         'code' => 'stapleport',
         'class' => Collect::class,
         'title' => 'Stapleport Collect',
+        'description' => '',
+        'image' => null,
         'active' => config('stapleport.enabled') === true,
         'network' => config('stapleport.network') === 'bsc' ? 'bsc' : 'sp-testnet',
         'treasury' => preg_match('/^0x[0-9a-f]{40}$/D', $treasury) ? $treasury : '',

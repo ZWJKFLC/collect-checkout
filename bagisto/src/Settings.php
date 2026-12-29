@@ -14,19 +14,12 @@ use Webkul\Core\Repositories\CoreConfigRepository;
 
 final readonly class Settings
 {
-    /**
-     * Bagisto stores these fields under the channel code.
-     */
     private const SECTION = 'sales.payment_methods.stapleport';
 
-    /**
-     * Only public settings belong in the admin form and core_config.
-     */
     private const FIELDS = ['active', 'network', 'treasury', 'test_invoices', 'sponsor', 'eur_rate', 'eur_date', 'sort'];
 
-    /**
-     * Keep each channel's settings together for one checkout or reconciliation.
-     */
+    private const ADMIN_FIELDS = [...self::FIELDS, 'title', 'description', 'image'];
+
     private function __construct(
         public string $channel,
         public bool $enabled,
@@ -38,9 +31,6 @@ final readonly class Settings
         public string $eur_date,
     ) {}
 
-    /**
-     * Extend the native admin form before it validates and saves any payment method.
-     */
     public static function boot(): void
     {
         app()->resolving(ConfigurationForm::class, static function (ConfigurationForm $form): void {
@@ -50,9 +40,6 @@ final readonly class Settings
         });
     }
 
-    /**
-     * Read one channel in one query, preserving explicit zeroes and cleared values over legacy defaults.
-     */
     public static function current(?string $channelCode = null): self
     {
         $channelCode ??= core()->getCurrentChannelCode();
@@ -81,9 +68,6 @@ final readonly class Settings
         );
     }
 
-    /**
-     * Resolve the channel recorded on a cart or order, including in console jobs.
-     */
     public static function forChannelId(int $channelId): self
     {
         $channel = app(ChannelRepository::class)->skipCache()->find($channelId);
@@ -92,9 +76,6 @@ final readonly class Settings
         return self::current($channel->code);
     }
 
-    /**
-     * Use a dedicated server-side provider list first. Legacy RPCs belong only to their original network.
-     */
     public function rpcFor(string $network): string
     {
         Gateway::check(in_array($network, ['bsc', 'sp-testnet'], true));
@@ -102,15 +83,11 @@ final readonly class Settings
         if ($providers === '' && $network === config('stapleport.network')) {
             $providers = config('stapleport.rpc', '');
         }
-        // A malformed provider setting must never silently enable public discovery.
         Gateway::check(is_string($providers));
 
         return $providers;
     }
 
-    /**
-     * Resolve through the application's gateway binding even for a different channel.
-     */
     public function gateway(): Gateway
     {
         return app(Gateway::class, [
@@ -120,16 +97,16 @@ final readonly class Settings
         ]);
     }
 
-    /**
-     * Check cross-field constraints with the same address and quote rules used at checkout.
-     */
     private static function validateForm(ConfigurationForm $form): void
     {
         $section = self::SECTION;
         request()->validate([
             'channel' => 'sometimes|required|string|exists:channels,code',
-            $section => 'required|array:'.implode(',', self::FIELDS),
+            $section => 'required|array:'.implode(',', self::ADMIN_FIELDS),
             $section.'.active' => 'required|in:0,1',
+            $section.'.title' => 'sometimes|required|string|max:180',
+            $section.'.description' => 'nullable|string|max:1000',
+            $section.'.image.delete' => 'sometimes|required|in:1',
             $section.'.network' => 'sometimes|required|string|in:sp-testnet,bsc',
             $section.'.treasury' => 'nullable|string|max:42',
             $section.'.test_invoices' => 'sometimes|required|in:0,1',

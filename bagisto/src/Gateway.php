@@ -93,7 +93,7 @@ class Gateway
         // Settings validation and payment method discovery must stay offline.
         $first = $this->discover ? ChainList::candidates($this->chainId) : [];
 
-        return Rpc::race($this->endpoints, $start, $first);
+        return Rpc::race($this->endpoints, $start, $first, $this->discover && $this->chainId === 56);
     }
 
     private static function height(mixed $value): bool

@@ -105,7 +105,7 @@ h2{font-size:21px}
 }
 </style>
 </head>
-<body data-reference="{{ $payment->reference }}" data-network="{{ $payment->network }}" data-token="{{ $payment->token }}" data-expiry="{{ $payment->expires_unix }}" data-status="{{ $statusUrl }}" data-invoicing="{{ $payment->test_invoices ? '1' : '0' }}">
+<body data-checked-at="{{ (int) ($payment->checked_unix ?? 0) * 1000 }}" data-reference="{{ $payment->reference }}" data-network="{{ $payment->network }}" data-token="{{ $payment->token }}" data-expiry="{{ $payment->expires_unix }}" data-status="{{ $statusUrl }}" data-invoicing="{{ $payment->test_invoices ? '1' : '0' }}">
 <header>
 <strong class="brand" dir="ltr"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#046450"/><path d="M21 8H11a3 3 0 0 0 0 6h6a3 3 0 0 1 0 6H7" stroke="#abf9ce" fill="none" stroke-width="3"/></svg>Stapleport Collect</strong>
 <a href="{{ $storeUrl }}">{{ $rtl ? '→' : '←' }} {{ trans('stapleport::app.checkout_back', [], $locale) }}</a>
@@ -172,7 +172,7 @@ h2{font-size:21px}
     const messages = @js($messages);
     const ltr = value => document.documentElement.dir === 'rtl' ? '\u2066' + value + '\u2069' : value
     let state = 'loading', account = '', busy = false, polling, sent = '', received = '', held = false
-    let generation = 0, verified = -1, qrVisible = false
+    let generation = 0, verified = -1, qrVisible = false, timer
     function draw() {
         const active = state === 'pending'
         const screen = active && received ? 'partial' : active && sent ? 'submitted' : active && seconds() <= 15 ? 'expired' : state
@@ -213,7 +213,7 @@ h2{font-size:21px}
             const response = await fetch(status, {mode:'same-origin', redirect:'error', cache:'no-store', headers:{Accept:'application/json'}, signal:controller.signal})
             if (!response.ok) throw Error()
             const data = await response.json()
-            if (data.reference !== reference || !['pending', 'confirming', 'review', 'expiring', 'expired', ...(test ? (testInvoice ? ['paid', 'test_received'] : ['test_received']) : ['paid'])].includes(data.state) ||
+            if (controller.signal.aborted || data.reference !== reference || !['pending', 'confirming', 'review', 'expiring', 'expired', ...(test ? (testInvoice ? ['paid', 'test_received'] : ['test_received']) : ['paid'])].includes(data.state) ||
                 typeof data.received !== 'string' || !/^\d+\.\d{2,18}$/.test(data.received)) throw Error()
             received = /[1-9]/.test(data.received) ? data.received : ''
             if (received || data.state === 'confirming' || data.state === 'expiring') held = true
@@ -227,16 +227,26 @@ h2{font-size:21px}
             clearTimeout(timeout)
             polling = null
             draw()
+            schedule(started === generation ? 5000 : 0)
         }
     }
+    function canPoll() {
+        return !document.hidden && ['loading', 'pending', 'confirming', 'expiring', 'unavailable'].includes(state)
+    }
+    function schedule(delay) {
+        clearTimeout(timer)
+        if (!polling && canPoll()) timer = setTimeout(poll, delay)
+    }
     function poll() {
-        if (!document.hidden && ['loading', 'pending', 'confirming', 'expiring', 'unavailable'].includes(state)) return polling ||= check()
+        clearTimeout(timer)
+        if (canPoll()) return polling ||= Promise.resolve().then(check)
     }
     async function fresh() {
+        const started = generation
         if (polling) await polling
-        if (byId('actions').hidden || held || sent || document.hidden) return false
+        if (started !== generation || byId('actions').hidden || held || sent || document.hidden) return false
         await poll()
-        return state === 'pending' && !held && !sent && !document.hidden && verified === generation &&
+        return started === generation && state === 'pending' && !held && !sent && !document.hidden && verified === generation &&
             seconds() > 15 && !localStorage.getItem(lock)
     }
     class WalletError extends Error {}
@@ -288,12 +298,25 @@ h2{font-size:21px}
             await navigator.locks.request(lock, {ifAvailable: true}, async granted => {
                 guard(granted, messages.wallet_busy)
                 if (!await fresh()) return
-                const checkedAt = Date.now()
-                const [current] = await call('eth_accounts')
-                const chain = await call('eth_chainId')
-                guard(current?.toLowerCase() === from.toLowerCase() && chain === chainId && provider === window.ethereum, changed)
+                // A scheduled poll must not invalidate the post-click check while the
+                // wallet reads its account and chain. A page change still invalidates it.
+                clearTimeout(timer)
+                const checkedAt = performance.now()
+                const checkedGeneration = generation
+                let watchdog
+                try {
+                    const limit = new Promise((_, reject) => {
+                        watchdog = setTimeout(() => reject(new WalletError(messages.recheck)), 10000)
+                    })
+                    const [current] = await Promise.race([call('eth_accounts'), limit])
+                    const chain = await Promise.race([call('eth_chainId'), limit])
+                    guard(current?.toLowerCase() === from.toLowerCase() && chain === chainId && provider === window.ethereum, changed)
+                } finally {
+                    clearTimeout(watchdog)
+                    schedule(5000)
+                }
                 guard(state === 'pending' && !polling && !held && !sent && !document.hidden && verified === generation &&
-                    seconds() > 15 && Date.now() - checkedAt < 10000, messages.recheck)
+                    generation === checkedGeneration && seconds() > 15 && performance.now() - checkedAt < 10000, messages.recheck)
                 sent = localStorage.getItem(lock)
                 if (sent) return
                 const pending = 'waiting:' + crypto.randomUUID()
@@ -306,6 +329,7 @@ h2{font-size:21px}
                 guard(validHash(hash), messages.check_transaction)
                 sent = hash
                 if (localStorage.getItem(lock) === attempt) localStorage.setItem(lock, hash)
+                poll()
             })
         } catch (error) {
             account = ''
@@ -428,11 +452,12 @@ h2{font-size:21px}
         return
     }
     function invalidate() {
+        clearTimeout(timer)
         generation++
         draw()
     }
     window.addEventListener('pagehide', invalidate)
-    window.addEventListener('pageshow', () => poll())
+    window.addEventListener('pageshow', event => { if (event.persisted) poll() })
     document.addEventListener('visibilitychange', () => {
         invalidate()
         poll()
@@ -458,8 +483,18 @@ h2{font-size:21px}
     copy('copyAmount', amount)
     byId('wallet').onclick = pay
     byId('retry').onclick = poll
-    poll()
-    setInterval(poll, 5000)
+    // Count a fresh server check as the first poll. A click always starts its own
+    // check. Restores, clock skew and pending submissions require an immediate read.
+    const age = Date.now() - Number(document.body.dataset.checkedAt)
+    const navigation = performance.getEntriesByType('navigation')[0]
+    if (!sent && !document.hidden && navigation?.type === 'navigate' && age >= 0 && age < 2000) {
+        state = 'pending'
+        verified = generation
+        draw()
+        schedule(5000 - age)
+    } else {
+        poll()
+    }
     setInterval(() => { if (state === 'pending') draw() }, 1000)
 })()
 </script>

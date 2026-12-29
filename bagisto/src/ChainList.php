@@ -7,15 +7,15 @@ namespace Stapleport\Bagisto;
 use Illuminate\Support\Facades\Cache;
 use Throwable;
 
-/**
- * A public directory can select reviewed nodes, never introduce a new destination.
- * No cart, order, wallet, provider key or network parameter goes to ChainList.
- */
 final class ChainList
 {
     private const URL = 'https://chainlist.org/rpcs.json';
 
+    private const TESTNET_URL = 'https://rpc-test.stapleport.com';
+
     private const KEY = 'stapleport:chainlist:v1';
+
+    private const BSC_FALLBACK = 'stapleport:rpc:bsc:fallback:v1';
 
     private const LIFETIME = 21600;
 
@@ -23,11 +23,35 @@ final class ChainList
 
     private const MAX_BYTES = 4194304;
 
-    /**
-     * Rotate across distinct host families. Check cached URLs just as strictly as new ones.
-     */
+    public static function recentBscFallback(): ?int
+    {
+        try {
+            $index = Cache::get(self::BSC_FALLBACK);
+
+            return is_int($index) ? $index : null;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    public static function rememberBscFallback(int $index): void
+    {
+        try {
+            Cache::put(self::BSC_FALLBACK, $index, 30);
+        } catch (Throwable) {
+            return;
+        }
+    }
+
     public static function candidates(int $chainId): array
     {
+        if ($chainId === 78756) {
+            return [self::TESTNET_URL];
+        }
+        if ($chainId !== 56) {
+            return [];
+        }
+
         try {
             $urls = self::directory()[$chainId] ?? [];
             $families = [];
@@ -38,19 +62,13 @@ final class ChainList
 
             return array_map(static fn ($group) => $group[array_rand($group)], array_slice($families, 0, 3));
         } catch (Throwable) {
-            // Directory and cache failures must not interfere with the embedded pool.
             return [];
         }
     }
 
-    /**
-     * The cache contains only public URLs, shared across channels. A short atomic
-     * reservation lets other checkouts use the fallback immediately during refresh.
-     */
     private static function directory(): array
     {
         if (! class_exists(Cache::class) || ! Cache::getFacadeRoot()) {
-            // Standalone protocol tests do not bootstrap Laravel.
             static $local = [], $until = 0;
             if (time() >= $until) {
                 $until = time() + self::RETRY;
@@ -88,7 +106,7 @@ final class ChainList
             CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_CONNECTTIMEOUT_MS => 1000,
-            CURLOPT_TIMEOUT_MS => 2000,
+            CURLOPT_TIMEOUT_MS => 1000,
             CURLOPT_USERAGENT => 'Stapleport-Collect/Bagisto',
             CURLOPT_HTTPHEADER => ['Accept: application/json'],
             CURLOPT_ENCODING => 'gzip',
@@ -109,7 +127,6 @@ final class ChainList
 
     public static function parse(string $json): array
     {
-        // Bound allocation during JSON decoding, including many tiny nested entries.
         if (strlen($json) > self::MAX_BYTES
             || substr_count($json, '{') + substr_count($json, '[') > 50000
             || substr_count($json, ',') > 140000) {
@@ -136,10 +153,6 @@ final class ChainList
         return $directory;
     }
 
-    /**
-     * Match entire HTTPS origins, excluding credentials, ports, paths, query
-     * strings, templates, IP literals and subdomains outside the reviewed list.
-     */
     private static function approved(int $id, array $urls): array
     {
         $approved = [];
@@ -150,7 +163,7 @@ final class ChainList
             if ($id === 56 && preg_match('~^https://(bsc-dataseed[1-4]?\.(bnbchain\.org|defibit\.io|ninicoin\.io)|bsc-rpc\.publicnode\.com)/?$~iD', $url, $match)) {
                 $approved['https://'.strtolower($match[1])] = strtolower($match[2] ?? 'publicnode.com');
             } elseif ($id === 78756 && preg_match('~^https://rpc-test\.stapleport\.com/?$~iD', $url)) {
-                $approved['https://rpc-test.stapleport.com'] = 'stapleport.com';
+                $approved[self::TESTNET_URL] = 'stapleport.com';
             }
         }
 

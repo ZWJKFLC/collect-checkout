@@ -8,43 +8,81 @@ final class Rpc
 {
     private const MAX_BYTES = 4194304;
 
-    /**
-     * Each candidate gets an independent verifier and one deadline for all reads.
-     * A provider only wins after that verifier has accepted the complete result.
-     */
-    public static function race(#[\SensitiveParameter] array $urls, \Closure $start, array $first = []): array
-    {
+    private const FIRST_BATCH_WITH_FALLBACK_NS = 1_200_000_000;
+
+    public static function race(
+        #[\SensitiveParameter] array $urls,
+        \Closure $start,
+        array $first = [],
+        bool $publicBsc = false,
+    ): array {
         Gateway::check(count($urls) > 0 && count($urls) <= 6 && count($first) <= 3);
         $groups = array_chunk(array_diff($urls, $first), 3);
         if ($first) {
             array_unshift($groups, $first);
         }
-        // Share the remaining time so early failures give later groups more time.
+        if ($publicBsc) {
+            $recent = ChainList::recentBscFallback();
+            if ($recent !== null && isset($urls[$recent])) {
+                self::prefer($groups, $urls[$recent]);
+            }
+        }
         $deadline = hrtime(true) + 6_000_000_000;
         foreach ($groups as $index => $group) {
-            $remaining = $deadline - hrtime(true);
+            $now = hrtime(true);
+            $remaining = $deadline - $now;
             if ($remaining <= 0) {
                 break;
             }
-            $budget = min(3_000_000_000, intdiv($remaining, count($groups) - $index));
-            $answer = self::group($group, $start, $budget);
+            $left = count($groups) - $index;
+            $budget = min(3_000_000_000, intdiv($remaining, $left));
+            $firstBatch = $left > 1 ? min($budget, self::FIRST_BATCH_WITH_FALLBACK_NS) : $budget;
+            $answer = self::group($group, $start, $now + $firstBatch, $now + $budget);
             if ($answer !== null) {
-                return $answer;
+                [$result, $winner] = $answer;
+                if ($publicBsc && $index > 0 && isset($result['received'])
+                    && hrtime(true) - $now < self::FIRST_BATCH_WITH_FALLBACK_NS) {
+                    $position = array_search($winner, $urls, true);
+                    if ($position !== false) {
+                        ChainList::rememberBscFallback($position);
+                    }
+                }
+
+                return $result;
             }
         }
 
         throw new \UnexpectedValueException('No verified RPC result.');
     }
 
-    private static function group(#[\SensitiveParameter] array $urls, \Closure $start, int $budget): ?array
+    private static function prefer(array &$groups, string $url): void
     {
+        foreach ($groups as $index => $group) {
+            $position = array_search($url, $group, true);
+            if ($position !== false) {
+                if ($index !== 0) {
+                    $slot = array_key_last($groups[0]);
+                    $groups[$index][$position] = $groups[0][$slot];
+                    $groups[0][$slot] = $url;
+                }
+
+                return;
+            }
+        }
+    }
+
+    private static function group(
+        #[\SensitiveParameter] array $urls,
+        \Closure $start,
+        int $firstDeadline,
+        int $deadline,
+    ): ?array {
         $pool = curl_multi_init();
-        $deadline = hrtime(true) + $budget;
         $pending = [];
         $observed = false;
         try {
             foreach ($urls as $url) {
-                self::enqueue($pool, $pending, $url, $start(), $deadline);
+                self::enqueue($pool, $pending, $url, $start(), $firstDeadline);
             }
 
             while ($pending && hrtime(true) < $deadline) {
@@ -69,7 +107,7 @@ final class Rpc
                         if (! $read->valid()) {
                             $result = $read->getReturn();
                             if (! $observed || ($result['received'] ?? '0') !== '0') {
-                                return $result;
+                                return [$result, $url];
                             }
 
                             continue;
@@ -79,7 +117,7 @@ final class Rpc
                     } catch (UnverifiedReceipt $error) {
                         throw $error;
                     } catch (\UnexpectedValueException) {
-                        // Invalid, stale or unavailable node. Continue with the others.
+                        continue;
                     }
                 }
 

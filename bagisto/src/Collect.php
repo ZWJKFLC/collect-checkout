@@ -8,6 +8,7 @@ use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use phpseclib4\Crypt\Hash;
 use Throwable;
 use UnexpectedValueException;
@@ -20,7 +21,7 @@ use Webkul\Sales\Transformers\OrderResource;
 
 final class Collect extends Payment
 {
-    public const VERSION = '0.1.6';
+    public const VERSION = '0.1.8';
 
     protected string $code = 'stapleport';
 
@@ -45,9 +46,29 @@ final class Collect extends Payment
         }
     }
 
+    private function displaySetting(string $field): string
+    {
+        return trim((string) core()->getConfigData(
+            'sales.payment_methods.'.$this->code.'.'.$field,
+            core()->getCurrentChannelCode(),
+            app()->getLocale(),
+        ));
+    }
+
+    public function getTitle(): string
+    {
+        $title = $this->displaySetting('title');
+
+        return $title === '' ? config('payment_methods.stapleport.title') : $title;
+    }
+
     public function getImage(): string
     {
-        // Use the checkout mark without fetching any third-party resource.
+        $image = $this->displaySetting('image');
+        if ($image !== '') {
+            return Storage::url($image);
+        }
+
         $svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28">'
             .'<rect width="28" height="28" rx="8" fill="#046450"/>'
             .'<path d="M21 8H11a3 3 0 0 0 0 6h6a3 3 0 0 1 0 6H7" stroke="#abf9ce" fill="none" stroke-width="3"/></svg>';
@@ -64,9 +85,12 @@ final class Collect extends Payment
             ]).' '
             : '';
 
-        return $fx.trans('stapleport::app.'.($gateway->network === 'bsc' ? 'quote-bsc' : 'quote-test'), [
+        $disclosure = $fx.trans('stapleport::app.'.($gateway->network === 'bsc' ? 'quote-bsc' : 'quote-test'), [
             'amount' => $quote['amount'],
         ]);
+        $description = $this->displaySetting('description');
+
+        return $description === '' ? $disclosure : $description.' '.$disclosure;
     }
 
     private function reject(string $key, int $status = 409): never
@@ -85,8 +109,6 @@ final class Collect extends Payment
         }
         $cart = $this->getCart();
 
-        // Bagisto saves a new cart payment on selection. Block an immediate second
-        // submit from the stale checkout page after removing a discount.
         if (session('stapleport_requote') === [$cart->id, $cart->payment?->id]) {
             session()->flash('error', trans('stapleport::app.coupon-error'));
 
@@ -103,7 +125,6 @@ final class Collect extends Payment
             $snap = $gateway->snapshot($path);
             Gateway::check($snap['received'] === '0');
         } catch (Throwable) {
-            // This request has not entered the order transaction.
             $this->reject('network-error', 503);
         }
         $opened = time();
@@ -133,7 +154,6 @@ final class Collect extends Payment
                 try {
                     $this->reserve($cart, $gateway, $quote, $invoice);
                 } catch (CouponUsageLimitExceededException) {
-                    // The order transaction has rolled back. Refresh while still holding the cart lock.
                     session()->put('stapleport_requote', [$cart->id, $cart->payment?->id]);
                     $coupon = $cart->coupon_code;
                     Cart::removeCouponCode();
