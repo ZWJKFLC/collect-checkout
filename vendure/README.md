@@ -114,4 +114,4 @@ COLLECT_EPAY_DIR=/path/to/Stapleport_EPay npm test
 
 Before production, validate the migration, connection pool capacity, concurrent callbacks across instances, inventory shortages, public HTTPS routing and notification retries in your staging deployment.
 
-Need help with setup or a test payment? Use `/ask` in [Collect support on Discord](https://discord.gg/R2mCNM9GgT). Keep keys, checkout links and customer details private.
+[Email agent@stapleport.com](mailto:agent@stapleport.com) for help with setup or a test payment. You can also use `/ask` in [Collect support on Discord](https://discord.gg/R2mCNM9GgT). Keep keys, recovery phrases, checkout links and customer details private.

@@ -6,7 +6,7 @@
 
 Create one order and ask the faucet to send exactly 1 test USDSP to it. Once the receipt is verified, the ticket shows a non-redeemable demo code. The order has its own Collect address on Stapleport Testnet (78756). No signup, wallet extension or personal funds are needed. The browser rechecks the same order after a refresh in the same tab until it expires. [What the test covers](VERIFICATION.md#one-product-shop-demo).
 
-To try one of your products, use a sample key and [set up CloudShop](https://shop.stapleport.com/guide/cloudflare/en/) or [request a free walkthrough](mailto:agent@stapleport.com?subject=One%20product%20walkthrough). A product type and a short description of how you deliver it are enough. Keep logins, real keys and customer details private.
+To try one of your products, use a sample key and [set up CloudShop](https://shop.stapleport.com/guide/cloudflare/en/) or [email agent@stapleport.com](mailto:agent@stapleport.com?subject=One%20product%20walkthrough) for a free walkthrough. A product type and a short description of how you deliver it are enough. Keep logins, real keys and customer details private.
 
 ## Try the checkout
 
@@ -67,4 +67,4 @@ Install the [interactive checkout add-on](checkout/README.md) on your EPay host 
 
 [Read the SP transaction records and limitations](VERIFICATION.md). Live BSC behavior has only been simulated. Coinbase Wallet has previously displayed a risk warning for Stapleport. Stop if you see a warning.
 
-Need help with setup or a test payment? Use `/ask` in [Collect support on Discord](https://discord.gg/R2mCNM9GgT). Keep keys, checkout links and customer details private.
+[Email agent@stapleport.com](mailto:agent@stapleport.com) for help with setup or a test payment. You can also use `/ask` in [Collect support on Discord](https://discord.gg/R2mCNM9GgT). Keep keys, recovery phrases, checkout links and customer details private.
