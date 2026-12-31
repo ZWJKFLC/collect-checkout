@@ -1,0 +1,12 @@
+{
+  "name": "stapleport-epay",
+  "private": true,
+  "version": "0.2.1",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test",
+    "check": "node --check server.js && node --check gateway.js && node --check store.js && node --check protocol.js && node --check notify.js && node --check checkout.js && node --check one-api.js && node --check sub2api.js && node --check gateway.test.js && node --check modes.test.js && node --check collection.test.js && node --check sub2api.test.js"
+  }
+}

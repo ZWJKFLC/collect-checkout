@@ -1,0 +1,90 @@
+{
+  "cases": [
+    {
+      "name": "direct-testnet-create",
+      "input": {
+        "mode": "direct",
+        "network": "sp-testnet",
+        "asset": "USDSP",
+        "treasury": "0x1111111111111111111111111111111111111111",
+        "channel": "fixture-0001",
+        "amount": "1.25",
+        "expiresInSeconds": 900,
+        "now": 1800000000000,
+        "snapshot": {
+          "block": "0x2a",
+          "hash": "0xccb1f717aa77602faf03a594761a36956b1c4cf44c6b336d1db57da799b331b8",
+          "time": 1800000000000,
+          "address": "0x2222222222222222222222222222222222222222",
+          "received": "0",
+          "baseline": "0",
+          "consistent": true
+        }
+      },
+      "expected": {
+        "mode": "direct",
+        "verification": "direct-rpc",
+        "network": "sp-testnet",
+        "chainId": 78756,
+        "hub": "0xC8E7104416d30Bd58782D373EC59B4D4066fc8f1",
+        "token": "0x0000000000000000000000000000000000000000",
+        "symbol": "USDSP",
+        "decimals": 18,
+        "treasury": "0x1111111111111111111111111111111111111111",
+        "channel": "fixture-0001",
+        "path": "0x8a98b53128e53a2cf010a7fb15a513d3b53c6cc8713195fbc43e134b85e1374d",
+        "address": "0x2222222222222222222222222222222222222222",
+        "baseline": "0",
+        "amount": "1.25",
+        "due": "1250000000000000000",
+        "createdAt": 1800000000000,
+        "expiresAt": 1800000900000,
+        "block": "0x2a",
+        "hash": "0xccb1f717aa77602faf03a594761a36956b1c4cf44c6b336d1db57da799b331b8"
+      }
+    },
+    {
+      "name": "gateway-testnet-create-with-baseline",
+      "input": {
+        "mode": "gateway",
+        "network": "sp-testnet",
+        "asset": "USDSP",
+        "treasury": "0x1111111111111111111111111111111111111111",
+        "channel": "fixture-0002",
+        "amount": "0.5",
+        "expiresInSeconds": 900,
+        "now": 1800000000000,
+        "snapshot": {
+          "block": "0x2b",
+          "hash": "0x4dfb3440902001bce9b7ebf7be7d95fe9e2056bd5ce309ceb83b32f4e00e21ed",
+          "time": 1800000000000,
+          "address": "0x2222222222222222222222222222222222222222",
+          "received": "100",
+          "baseline": "100",
+          "consistent": true
+        }
+      },
+      "expected": {
+        "mode": "gateway",
+        "verification": "gateway-rpc",
+        "network": "sp-testnet",
+        "chainId": 78756,
+        "hub": "0xC8E7104416d30Bd58782D373EC59B4D4066fc8f1",
+        "token": "0x0000000000000000000000000000000000000000",
+        "symbol": "USDSP",
+        "decimals": 18,
+        "treasury": "0x1111111111111111111111111111111111111111",
+        "channel": "fixture-0002",
+        "path": "0x04b665f82375bbee8ec0a7f5243fc6fa46d4a43de1976668ec327bc6df53e29b",
+        "address": "0x2222222222222222222222222222222222222222",
+        "baseline": "100",
+        "amount": "0.5",
+        "due": "500000000000000000",
+        "createdAt": 1800000000000,
+        "expiresAt": 1800000900000,
+        "block": "0x2b",
+        "hash": "0x4dfb3440902001bce9b7ebf7be7d95fe9e2056bd5ce309ceb83b32f4e00e21ed"
+      }
+    }
+  ]
+}

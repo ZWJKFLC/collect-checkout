@@ -1,0 +1,36 @@
+{
+  "cases": [
+    {
+      "name": "block-hash-inconsistent",
+      "rule": "evaluatePayment",
+      "input": {
+        "order": { "baseline": "100", "due": "50", "createdAt": 1800000000000, "expiresAt": 1800000900000, "block": "0x2a" },
+        "evidence": { "received": "150", "block": "0x2b", "time": 1800000000000, "consistent": false },
+        "now": 1800000000000
+      },
+      "expected": { "error": "Block changed during verification" }
+    },
+    {
+      "name": "invalid-received-amount",
+      "rule": "evaluatePayment",
+      "input": {
+        "order": { "baseline": "100", "due": "50", "createdAt": 1800000000000, "expiresAt": 1800000900000, "block": "0x2a" },
+        "evidence": { "received": "1.5", "block": "0x2b", "time": 1800000000000, "consistent": true },
+        "now": 1800000000000
+      },
+      "expected": { "error": "Invalid received" }
+    },
+    {
+      "name": "target-overflow",
+      "rule": "targetAmount",
+      "input": { "baseline": "115792089237316195423570985008687907853269984665640564039457584007913129639934", "due": "1" },
+      "expected": { "error": "Target amount out of range" }
+    },
+    {
+      "name": "invalid-channel-path",
+      "rule": "orderPath",
+      "input": { "channel": "abc" },
+      "expected": { "error": "Invalid channel or order ID" }
+    }
+  ]
+}

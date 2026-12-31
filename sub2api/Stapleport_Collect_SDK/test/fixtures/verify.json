@@ -1,0 +1,135 @@
+{
+  "cases": [
+    {
+      "name": "paid-exact-before-expiry",
+      "input": {
+        "order": { "baseline": "100", "due": "50", "createdAt": 1800000000000, "expiresAt": 1800000900000, "block": "0x2a" },
+        "evidence": { "received": "150", "block": "0x2b", "time": 1800000000000, "consistent": true },
+        "now": 1800000000000
+      },
+      "expected": { "status": "paid", "paid": true, "late": false, "overpaid": false, "partial": false, "baselineDecreased": false, "confirmationOk": true, "target": "150", "delta": "50", "received": "150" }
+    },
+    {
+      "name": "pending-no-payment",
+      "input": {
+        "order": { "baseline": "100", "due": "50", "createdAt": 1800000000000, "expiresAt": 1800000900000, "block": "0x2a" },
+        "evidence": { "received": "100", "block": "0x2b", "time": 1800000000000, "consistent": true },
+        "now": 1800000000000
+      },
+      "expected": { "status": "pending", "paid": false, "late": false, "overpaid": false, "partial": false, "baselineDecreased": false, "confirmationOk": true, "target": "150", "delta": "0", "received": "100" }
+    },
+    {
+      "name": "pending-partial-payment",
+      "input": {
+        "order": { "baseline": "100", "due": "50", "createdAt": 1800000000000, "expiresAt": 1800000900000, "block": "0x2a" },
+        "evidence": { "received": "125", "block": "0x2b", "time": 1800000000000, "consistent": true },
+        "now": 1800000000000
+      },
+      "expected": { "status": "pending", "paid": false, "late": false, "overpaid": false, "partial": true, "baselineDecreased": false, "confirmationOk": true, "target": "150", "delta": "25", "received": "125" }
+    },
+    {
+      "name": "review-overpayment",
+      "input": {
+        "order": { "baseline": "100", "due": "50", "createdAt": 1800000000000, "expiresAt": 1800000900000, "block": "0x2a" },
+        "evidence": { "received": "151", "block": "0x2b", "time": 1800000000000, "consistent": true },
+        "now": 1800000000000
+      },
+      "expected": { "status": "review", "paid": false, "late": false, "overpaid": true, "partial": false, "baselineDecreased": false, "confirmationOk": true, "target": "150", "delta": "51", "received": "151" }
+    },
+    {
+      "name": "expired-no-payment",
+      "input": {
+        "order": { "baseline": "100", "due": "50", "createdAt": 1800000000000, "expiresAt": 1800000900000, "block": "0x2a" },
+        "evidence": { "received": "100", "block": "0x2b", "time": 1800000900000, "consistent": true },
+        "now": 1800000900000
+      },
+      "expected": { "status": "expired", "paid": false, "late": true, "overpaid": false, "partial": false, "baselineDecreased": false, "confirmationOk": true, "target": "150", "delta": "0", "received": "100" }
+    },
+    {
+      "name": "review-late-payment",
+      "input": {
+        "order": { "baseline": "100", "due": "50", "createdAt": 1800000000000, "expiresAt": 1800000900000, "block": "0x2a" },
+        "evidence": { "received": "150", "block": "0x2b", "time": 1800000900000, "consistent": true },
+        "now": 1800000900000
+      },
+      "expected": { "status": "review", "paid": false, "late": true, "overpaid": false, "partial": false, "baselineDecreased": false, "confirmationOk": true, "target": "150", "delta": "50", "received": "150" }
+    },
+    {
+      "name": "review-same-baseline-block",
+      "input": {
+        "order": { "baseline": "100", "due": "50", "createdAt": 1800000000000, "expiresAt": 1800000900000, "block": "0x2a" },
+        "evidence": { "received": "150", "block": "0x2a", "time": 1800000000000, "consistent": true },
+        "now": 1800000000000
+      },
+      "expected": { "status": "review", "paid": false, "late": false, "overpaid": false, "partial": false, "baselineDecreased": false, "confirmationOk": false, "target": "150", "delta": "50", "received": "150" }
+    },
+    {
+      "name": "review-baseline-decreased",
+      "input": {
+        "order": { "baseline": "100", "due": "50", "createdAt": 1800000000000, "expiresAt": 1800000900000, "block": "0x2a" },
+        "evidence": { "received": "99", "block": "0x2b", "time": 1800000000000, "consistent": true },
+        "now": 1800000000000
+      },
+      "expected": { "status": "review", "paid": false, "late": false, "overpaid": false, "partial": false, "baselineDecreased": true, "confirmationOk": true, "target": "150", "delta": "-1", "received": "99" }
+    },
+    {
+      "name": "review-block-before-creation-second",
+      "input": {
+        "order": { "baseline": "100", "due": "50", "createdAt": 1800000000000, "expiresAt": 1800000900000, "block": "0x2a" },
+        "evidence": { "received": "150", "block": "0x2b", "time": 1799999998000, "consistent": true },
+        "now": 1800000000000
+      },
+      "expected": { "status": "review", "paid": false, "late": false, "overpaid": false, "partial": false, "baselineDecreased": false, "confirmationOk": false, "target": "150", "delta": "50", "received": "150" }
+    },
+    {
+      "name": "same-amount-different-order",
+      "kind": "sameOrder",
+      "input": {
+        "a": {
+          "mode": "direct", "network": "sp-testnet", "chainId": 78756,
+          "hub": "0xC8E7104416d30Bd58782D373EC59B4D4066fc8f1",
+          "token": "0x0000000000000000000000000000000000000000",
+          "treasury": "0x1111111111111111111111111111111111111111", "channel": "fixture-0001",
+          "path": "0x8a98b53128e53a2cf010a7fb15a513d3b53c6cc8713195fbc43e134b85e1374d",
+          "id": "order-a", "amount": "1.25", "due": "1250000000000000000", "baseline": "0",
+          "createdAt": 1800000000000, "expiresAt": 1800000900000, "verification": "direct-rpc"
+        },
+        "b": {
+          "mode": "direct", "network": "sp-testnet", "chainId": 78756,
+          "hub": "0xC8E7104416d30Bd58782D373EC59B4D4066fc8f1",
+          "token": "0x0000000000000000000000000000000000000000",
+          "treasury": "0x1111111111111111111111111111111111111111", "channel": "fixture-0002",
+          "path": "0x04b665f82375bbee8ec0a7f5243fc6fa46d4a43de1976668ec327bc6df53e29b",
+          "id": "order-b", "amount": "1.25", "due": "1250000000000000000", "baseline": "0",
+          "createdAt": 1800000000000, "expiresAt": 1800000900000, "verification": "direct-rpc"
+        }
+      },
+      "expected": { "sameOrder": false }
+    },
+    {
+      "name": "same-order-identity",
+      "kind": "sameOrder",
+      "input": {
+        "a": {
+          "mode": "direct", "network": "sp-testnet", "chainId": 78756,
+          "hub": "0xC8E7104416d30Bd58782D373EC59B4D4066fc8f1",
+          "token": "0x0000000000000000000000000000000000000000",
+          "treasury": "0x1111111111111111111111111111111111111111", "channel": "fixture-0001",
+          "path": "0x8a98b53128e53a2cf010a7fb15a513d3b53c6cc8713195fbc43e134b85e1374d",
+          "id": "order-a", "amount": "1.25", "due": "1250000000000000000", "baseline": "0",
+          "createdAt": 1800000000000, "expiresAt": 1800000900000, "verification": "direct-rpc"
+        },
+        "b": {
+          "mode": "direct", "network": "sp-testnet", "chainId": 78756,
+          "hub": "0xc8e7104416d30bd58782d373ec59b4d4066fc8f1",
+          "token": "0x0000000000000000000000000000000000000000",
+          "treasury": "0x1111111111111111111111111111111111111111", "channel": "fixture-0001",
+          "path": "0x8a98b53128e53a2cf010a7fb15a513d3b53c6cc8713195fbc43e134b85e1374d",
+          "id": "order-a", "amount": "1.25", "due": "1250000000000000000", "baseline": "0",
+          "createdAt": 1800000000000, "expiresAt": 1800000900000, "verification": "direct-rpc"
+        }
+      },
+      "expected": { "sameOrder": true }
+    }
+  ]
+}

@@ -23,6 +23,7 @@ This is an independent integration, not an official release from any store platf
 - [Bagisto 2.5](bagisto/README.md) for one-page checkout
 - [Vendure 3.9](vendure/README.md) for a custom storefront redirect and PostgreSQL
 - [Self-hosted pretix](pretix/README.md) for event payments
+- [Sub2API v0.2.33](sub2api/README.md) for balance top-ups through the built-in EasyPay provider
 - [Dujiao-Next proposal](https://github.com/dujiao-next/dujiao-next/pull/448) for USD and EUR stores
 - [AI store proposal](https://github.com/getcodex-plus/store/pull/4) for CNY orders with a merchant-set rate
 - [ERPNext 15](https://github.com/ZWJKFLC/stapleport_collect) for Sales Invoice Payment Requests in USD and EUR
